@@ -3,6 +3,25 @@ import { client, methods, ndJsonStream } from '@agentclientprotocol/sdk'
 import manifest from '../../package.json' with { type: 'json' }
 import { AntigravityError } from './errors.js'
 
+/**
+ * Build the `agy acp` argument list for one configuration generation.
+ *
+ * `autoApproveTools` is passed through as agy's own `--dangerously-skip-permissions`,
+ * which makes agy stop asking the ACP client for tool permission at all. That is the
+ * only way to honour a DSH permission preset whose approval policy is `never`: such a
+ * preset rejects every approval request before it reaches any answerer, so leaving
+ * agy's per-tool asks in place turns them into silent refusals (every tool call is
+ * denied and the turn usually ends with an empty reply).
+ * @param config - resolved plugin configuration.
+ * @returns the ACP subcommand arguments, sandbox first.
+ */
+export function acpArguments(config) {
+  const args = ['acp']
+  if (config.sandbox) args.push('--sandbox')
+  if (config.autoApproveTools) args.push('--dangerously-skip-permissions')
+  return args
+}
+
 /** One agy acp subprocess and its single ACP connection. */
 export class AcpProcess {
   #child
@@ -31,8 +50,7 @@ export class AcpProcess {
 
   static async start({ runtime, config, cwd, onUpdate, onPermission, onExit }) {
     const executable = await runtime.resolveExecutable(config.binaryPath)
-    const args = ['acp']
-    if (config.sandbox) args.push('--sandbox')
+    const args = acpArguments(config)
     const child = runtime.spawn({
       argv: [executable, ...args],
       cwd,

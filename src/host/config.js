@@ -6,6 +6,7 @@ export const Config = z.object({
   binaryPath: z.string().default('agy').volatile(),
   discoveryWorkspace: z.string().volatile(),
   sandbox: z.boolean().default(true).volatile(),
+  autoApproveTools: z.boolean().default(false).volatile(),
   allowNonLocalhost: z.boolean().default(false).volatile(),
   subagentRoute: z.string().volatile(),
   requestTimeoutMs: z.natural().default(30000).volatile(),
@@ -15,8 +16,8 @@ export const Config = z.object({
 })
 
 const configKeys = [
-  'generateTitle', 'showToolUpdates', 'binaryPath', 'discoveryWorkspace', 'sandbox', 'allowNonLocalhost',
-  'subagentRoute', 'requestTimeoutMs', 'stopGraceMs', 'contextWindow', 'maxPromptBytes',
+  'generateTitle', 'showToolUpdates', 'binaryPath', 'discoveryWorkspace', 'sandbox', 'autoApproveTools',
+  'allowNonLocalhost', 'subagentRoute', 'requestTimeoutMs', 'stopGraceMs', 'contextWindow', 'maxPromptBytes',
 ]
 const numericKeys = new Set(['requestTimeoutMs', 'stopGraceMs', 'contextWindow', 'maxPromptBytes'])
 
@@ -31,7 +32,8 @@ function validateField(key, value) {
     }
     return
   }
-  if (key === 'generateTitle' || key === 'showToolUpdates' || key === 'sandbox' || key === 'allowNonLocalhost') {
+  if (key === 'generateTitle' || key === 'showToolUpdates' || key === 'sandbox'
+    || key === 'autoApproveTools' || key === 'allowNonLocalhost') {
     if (typeof value !== 'boolean') throw new Error(`${key} must be a boolean`)
     return
   }

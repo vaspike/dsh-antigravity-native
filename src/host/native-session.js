@@ -150,7 +150,7 @@ export class NativeAcpSession {
       if (!mapper.hasText && this.permissionDenied && (stop === 'end_turn' || stop === 'cancelled')) {
         reason = { kind: 'error', failure: {
           code: 'ACP_PERMISSION_DENIED',
-          message: 'DSH denied an Antigravity tool request and agy ended without a reply. Use a DSH preset with approval set to ask to review permission requests.',
+          message: 'DSH denied an Antigravity tool request and agy ended without a reply. A permission preset whose approval policy is "never" rejects every agy tool request; enable Auto-approve Antigravity tools in Settings → Antigravity, or use a preset that asks.',
         } }
       } else if (!mapper.hasText && stop === 'end_turn') {
         reason = { kind: 'error', failure: { code: 'ACP_EMPTY_RESPONSE', message: 'Antigravity returned an empty response.' } }

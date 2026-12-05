@@ -56,6 +56,7 @@ dsh plugin --profile desktop add dsh-antigravity-native
 - **流式本地文件预览**：代码块和行内代码之外的 Markdown `file://` 链接、图片、自动链接和引用定义，会在流式输出中改写为带 `#L...` 行号的本地路径，便于 DSH 直接在侧边栏打开预览。
 - **工具与计划进度（`showToolUpdates`）**：ACP 工具通知不会重复执行或转成 DSH 工具卡片；开启 `showToolUpdates`（默认开启）时，精简的工具调用与 Plan 进度摘要会追加到可折叠的思考过程区域中。
 - **审批与中断**：权限请求交由 DSH 审批服务处理（将审批策略设为 `ask` 可弹出权限确认卡片）；拒绝时若 `agy` 提供 `reject_once` 则优先选用，不直接中断整轮生成；点击停止会发送 `session/cancel`。
+- **自动批准工具（`autoApproveTools`）**：当 DSH 预设的审批策略为 `never` 时，审批请求在到达任何应答者之前就被判为拒绝，于是 `agy` 的逐次工具审批全部变成静默拒绝——每个工具都不执行，整轮往往以空回复结束（`ACP_PERMISSION_DENIED`）。开启本开关会向 `agy` 传递它自己的 `--dangerously-skip-permissions`，让审批请求根本不产生。默认关闭，开启前需确认风险弹框；开启后 DSH 无法审查、拒绝或审计这些工具调用。
 - **失败尝试的思考保留**：已记录 Antigravity 路由的失败尝试也会在对话中保留可展开的思考行。
 - **操作限制与标题隔离**：重复重试、编辑历史、分叉、重生成与 DSH Compaction 均会被拒绝，以免重演副作用任务。标题生成默认关闭（开启前未达 `agy` 即拒绝）；启用后使用独立的 Utility Session。ACP 初始化会如实上报 `dsh-antigravity-native` 的包名与版本。
 
@@ -75,7 +76,8 @@ dsh plugin --profile desktop add dsh-antigravity-native
   - 修改 `showToolUpdates`、`generateTitle`、`contextWindow` 等展示/元数据字段时，**不会中断现有 `agy` 对话，也不会重复探测模型**（其中 `showToolUpdates` 下轮立即生效）。
   - 修改 `discoveryWorkspace` 时仅刷新模型发现，不关闭已有对话。
   - 修改 `subagentRoute` 时关闭已有对话进程以便重建 MCP 桥接，但保留模型目录缓存。
-  - 修改 `binaryPath`、`sandbox`、`allowNonLocalhost` 时同时重置目录缓存和现有会话。
+  - 修改 `binaryPath`、`sandbox`、`autoApproveTools`、`allowNonLocalhost` 时同时重置目录缓存和现有会话。
+- **自动批准开关**：默认关闭；开启前需确认独立的风险提示弹框（确认仅写入草稿，保存后生效）。
 - **标题生成开关**：默认关闭；开启前需先确认风险提示弹框（确认仅写入草稿，保存后生效）。`discoveryWorkspace` 仅在开启标题生成时允许编辑，关闭后仅锁定输入框，已保存路径依然生效。
 - **子代理模型选择器**：当 DSH 模型目录服务可用时自动按提供方分组加载可选模型，并在适配器或设置变化时刷新；遇到已保存路由暂时离线时自动保留展示，也支持随时切为 **手动输入**。
 
@@ -88,6 +90,7 @@ dsh plugin --profile desktop add dsh-antigravity-native
 | `binaryPath` | `agy` | 现有 Antigravity CLI 可执行文件名或绝对路径 |
 | `discoveryWorkspace` | — | 可选的模型发现与 Utility 请求工作区（未设置时使用 DSH 进程目录）；普通会话始终使用对应 DSH Session 的工作区 |
 | `sandbox` | `true` | 向 `agy acp` 传递 `--sandbox` |
+| `autoApproveTools` | `false` | 向 `agy acp` 传递 `--dangerously-skip-permissions`，使 `agy` 不再请求工具审批；审批策略为 `never` 的预设必须开启 |
 | `allowNonLocalhost` | `false` | 当 Host 的 Web 监听地址超出回环地址时，允许模型发现和对话请求 |
 | `subagentRoute` | — | 选择或填写允许 `agy` 通过 DSH 原生 `spawn` 派发子代理的非 Antigravity `provider/model`；留空关闭 |
 | `requestTimeoutMs` | `30000` | ACP 初始化与模型配置超时时间（毫秒） |

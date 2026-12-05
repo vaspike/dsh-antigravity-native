@@ -56,6 +56,7 @@ The first prompt creates an `agy` Session in that DSH Session's working director
 - **In-stream preview links**: Markdown `file://` links, images, autolinks, and reference definitions outside code fences and inline code are rewritten on the fly to local filesystem paths with `#L...` line ranges so DSH opens them in preview.
 - **Tool & plan summaries (`showToolUpdates`)**: ACP tool notifications are never re-executed as DSH tools. When `showToolUpdates` is enabled (default), compact tool call and plan progress summaries are appended to the collapsible thinking (`reasoning`) stream.
 - **Approvals & cancellation**: Tool permission requests route through DSH's approval service (use a DSH preset with approval set to `ask` to review permission cards). Denials select `reject_once` when offered by `agy` without aborting the whole prompt; stopping sends `session/cancel` cleanly.
+- **Auto-approval (`autoApproveTools`)**: A preset whose approval policy is `never` rejects every request before it reaches an answerer, so `agy`'s per-tool asks become silent refusals — each tool call is denied and the turn usually ends with no reply (`ACP_PERMISSION_DENIED`). Enabling this switch passes `agy`'s own `--dangerously-skip-permissions`, so `agy` never asks and DSH never has to deny. It is off by default and confirmed by a risk dialog, because DSH then cannot review, deny or audit those tool calls.
 - **Interrupted reasoning**: Chat retains reasoning emitted by `agy`, including a collapsed thinking row for failed attempts with a recorded Antigravity route.
 - **Mutation guards & utility isolation**: Duplicate retries, history edits, forks, regeneration, and DSH compaction are rejected instead of replaying an uncertain task. Title generation uses an isolated Utility Session when `generateTitle` is enabled (disabled by default; declined before spawning `agy` when off). ACP initialization reports the real `dsh-antigravity-native` name and version.
 
@@ -75,8 +76,9 @@ Open **Settings → Antigravity** to edit all plugin settings. Edits are staged 
   - Display/metadata fields (`showToolUpdates`, `generateTitle`, `contextWindow`, etc.) take effect without killing active `agy` sessions or re-probing models.
   - `discoveryWorkspace` refreshes model discovery without closing active chat sessions.
   - `subagentRoute` closes cached sessions so MCP bridges rebuild cleanly, while keeping the model catalog cached.
-  - `binaryPath`, `sandbox`, and `allowNonLocalhost` reset both discovery and cached sessions.
+  - `binaryPath`, `sandbox`, `autoApproveTools`, and `allowNonLocalhost` reset both discovery and cached sessions.
 - **Title generation**: Off by default; enabling it opens a risk confirmation dialog first (staged on confirm, applied on save). `discoveryWorkspace` is editable only while `generateTitle` is on, though any saved path remains active when locked.
+- **Auto-approval**: Off by default; enabling it opens its own risk confirmation dialog first (staged on confirm, applied on save).
 - **Subagent model selector**: Automatically fetches configured non-Antigravity DSH models when DSH's catalog service is available, refreshes on adapter/settings updates, retains temporarily unavailable saved routes, and supports toggling to **Manual entry**.
 
 ## Configuration
@@ -88,6 +90,7 @@ Open **Settings → Antigravity** to edit all plugin settings. Edits are staged 
 | `binaryPath` | `agy` | Existing Antigravity CLI executable name or absolute path |
 | `discoveryWorkspace` | — | Optional workspace for model discovery and utility requests (defaults to DSH's process cwd); ordinary sessions always use their own DSH Workspace |
 | `sandbox` | `true` | Pass `--sandbox` to `agy acp` |
+| `autoApproveTools` | `false` | Pass `--dangerously-skip-permissions` to `agy acp` so `agy` never asks for tool permission; required for presets whose approval policy is `never` |
 | `allowNonLocalhost` | `false` | Allow model discovery and prompts when the Host's Web listener binds beyond loopback |
 | `subagentRoute` | — | Non-Antigravity DSH `provider/model` selected or entered for `agy` delegation via DSH's native `spawn` backend; unset disables delegation |
 | `requestTimeoutMs` | `30000` | ACP initialization and model configuration timeout (ms) |

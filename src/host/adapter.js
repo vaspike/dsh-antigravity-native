@@ -19,12 +19,13 @@ import {
 export const PROVIDER = 'antigravity-native'
 const DEFAULT_SESSION_IDLE_TTL_MS = 15 * 60 * 1000
 const DEFAULT_MAX_CACHED_SESSIONS = 6
-const RESTART_CONFIG_KEYS = ['binaryPath', 'sandbox', 'allowNonLocalhost']
+// `autoApproveTools` changes the agy argv, so it must retire live processes like the other spawn options.
+const RESTART_CONFIG_KEYS = ['binaryPath', 'sandbox', 'autoApproveTools', 'allowNonLocalhost']
 const BRIDGE_CONFIG_KEYS = ['subagentRoute']
 const DISCOVERY_CONFIG_KEYS = ['discoveryWorkspace']
 const ALL_CONFIG_KEYS = [
-  'generateTitle', 'showToolUpdates', 'binaryPath', 'discoveryWorkspace', 'sandbox', 'allowNonLocalhost',
-  'subagentRoute', 'requestTimeoutMs', 'stopGraceMs', 'contextWindow', 'maxPromptBytes',
+  'generateTitle', 'showToolUpdates', 'binaryPath', 'discoveryWorkspace', 'sandbox', 'autoApproveTools',
+  'allowNonLocalhost', 'subagentRoute', 'requestTimeoutMs', 'stopGraceMs', 'contextWindow', 'maxPromptBytes',
 ]
 
 function catalogFromSession(session) {
@@ -212,7 +213,9 @@ export class AntigravityNativeAdapter extends LlmAdapter {
     if (this.preferFreshDiscovery) return undefined
     for (const session of this.sessions.values()) {
       if (!session?.process || session.disconnected) continue
-      if (session.config?.binaryPath !== config.binaryPath || session.config?.sandbox !== config.sandbox) continue
+      if (session.config?.binaryPath !== config.binaryPath
+        || session.config?.sandbox !== config.sandbox
+        || session.config?.autoApproveTools !== config.autoApproveTools) continue
       if (Array.isArray(session.configOptions) && session.configOptions.some(option => option.id === 'model')) {
         return session
       }

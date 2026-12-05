@@ -54,6 +54,7 @@ const acceptedValue = {
   binaryPath: 'agy',
   discoveryWorkspace: '/tmp/discovery',
   sandbox: true,
+  autoApproveTools: false,
   allowNonLocalhost: false,
   requestTimeoutMs: 30000,
   stopGraceMs: 5000,
@@ -153,6 +154,9 @@ test('settings editor disables only discovery editing when titles are off', asyn
     assert(find(tree, node => node.props?.id === `antigravity-${key}`), `Missing numeric field ${key}`)
   }
   assert(find(tree, node => node.props?.id === 'antigravity-sandbox'))
+  const approveSwitch = find(tree, node => node.props?.id === 'antigravity-autoApproveTools')
+  assert(approveSwitch)
+  assert.equal(approveSwitch.props.checked, false)
   const toolSwitch = find(tree, node => node.props?.id === 'antigravity-showToolUpdates')
   assert(toolSwitch)
   assert.equal(toolSwitch.props.checked, true)
@@ -312,16 +316,17 @@ test('enabling title generation requires confirmation before staging a save', as
   tree = render()
   titleSwitch = find(tree, node => node.props?.id === 'antigravity-generateTitle')
   assert.equal(titleSwitch.props.checked, false)
-  let dialog = find(tree, node => node.type?.name === 'TitleRiskDialog')
+  let dialog = find(tree, node => node.type?.name === 'RiskDialog')
   assert(dialog, 'Opening title generation must present its risk dialog')
+  assert.equal(dialog.props.key, 'title')
   dialog.props.onCancel()
   tree = render()
   assert.equal(find(tree, node => node.props?.id === 'antigravity-generateTitle').props.checked, false)
-  assert.equal(find(tree, node => node.type?.name === 'TitleRiskDialog'), undefined)
+  assert.equal(find(tree, node => node.type?.name === 'RiskDialog'), undefined)
   titleSwitch = find(tree, node => node.props?.id === 'antigravity-generateTitle')
   find(titleSwitch.type(titleSwitch.props), node => node.props?.role === 'switch').props.onClick()
   tree = render()
-  dialog = find(tree, node => node.type?.name === 'TitleRiskDialog')
+  dialog = find(tree, node => node.type?.name === 'RiskDialog')
   dialog.props.onConfirm()
   tree = render()
   assert.equal(find(tree, node => node.props?.id === 'antigravity-generateTitle').props.checked, true)
@@ -331,6 +336,54 @@ test('enabling title generation requires confirmation before staging a save', as
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(calls.length, 1)
   assert.deepEqual([...calls[0].ops.map(op => op.path[0])], ['generateTitle'])
+  assert.equal(calls[0].ops[0].value, true)
+})
+
+test('enabling auto-approval requires its own confirmation before staging a save', async () => {
+  const { plugin, beginRender } = await loadClient()
+  let registration
+  const calls = []
+  const form = {
+    mutate: async (ops, revision) => { calls.push({ ops, revision }); return true },
+  }
+  plugin.apply({
+    locale: { register: () => () => {}, bind: () => key => key },
+    configForms: { get: () => form, whileServed: (_namespaces, register) => register() },
+    slots: {
+      inject: (_name, register) => register(),
+      register: (options, component) => { registration = { ...options, component }; return () => {} },
+    },
+    effect: effect => effect(),
+  })
+  const render = mountEditor(registration, { beginRender }, { ...acceptedValue, autoApproveTools: false })
+  let tree = render()
+  let approveSwitch = find(tree, node => node.props?.id === 'antigravity-autoApproveTools')
+  assert.equal(approveSwitch.props.checked, false)
+  find(approveSwitch.type(approveSwitch.props), node => node.props?.role === 'switch').props.onClick()
+  tree = render()
+  assert.equal(find(tree, node => node.props?.id === 'antigravity-autoApproveTools').props.checked, false)
+  let dialog = find(tree, node => node.type?.name === 'RiskDialog')
+  assert(dialog, 'Enabling auto-approval must present its risk dialog')
+  assert.equal(dialog.props.key, 'approve')
+  dialog.props.onCancel()
+  tree = render()
+  assert.equal(find(tree, node => node.props?.id === 'antigravity-autoApproveTools').props.checked, false)
+  assert.equal(find(tree, node => node.type?.name === 'RiskDialog'), undefined)
+  assert.equal(calls.length, 0, 'Cancelling must not stage or write configuration')
+
+  approveSwitch = find(tree, node => node.props?.id === 'antigravity-autoApproveTools')
+  find(approveSwitch.type(approveSwitch.props), node => node.props?.role === 'switch').props.onClick()
+  tree = render()
+  dialog = find(tree, node => node.type?.name === 'RiskDialog')
+  dialog.props.onConfirm()
+  tree = render()
+  assert.equal(find(tree, node => node.props?.id === 'antigravity-autoApproveTools').props.checked, true)
+  assert.equal(calls.length, 0, 'Confirmation alone must not write configuration')
+  tree.props.onSubmit({ preventDefault: () => {} })
+  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls.length, 1)
+  assert.deepEqual([...calls[0].ops.map(op => op.path[0])], ['autoApproveTools'])
   assert.equal(calls[0].ops[0].value, true)
 })
 

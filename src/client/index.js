@@ -54,6 +54,14 @@ window.__ModuleLoader__.load({
         failedReasoning: 'Thinking from interrupted Antigravity response',
         sandbox: 'Use the agy sandbox',
         sandboxHint: 'Pass --sandbox to every agy acp process.',
+        autoApproveTools: 'Auto-approve Antigravity tools',
+        autoApproveToolsHint: 'Pass --dangerously-skip-permissions so agy never asks for tool permission. Required for DSH presets whose approval policy is never, which reject every ask.',
+        approveRiskTitle: 'Auto-approve every Antigravity tool?',
+        approveRiskBody: 'agy will run its tools, including shell commands and file writes, without asking DSH for permission. DSH cannot review, deny or audit those calls, and this switch overrides the permission preset you selected.',
+        approveRiskTerms: 'Use it only in workspaces where agy is meant to act unattended. Turning it off restores per-tool asks.',
+        approveRiskNote: 'Confirmation stages the switch only. Select Save changes to apply it.',
+        approveRiskCancel: 'Cancel',
+        approveRiskConfirm: 'I understand, auto-approve',
         allowNonLocalhost: 'Allow non-localhost deployments',
         allowNonLocalhostHint: 'Allow model discovery and prompts when the DSH Web listener binds beyond localhost. agy still uses the Host machine’s existing login.',
         limitsGroup: 'Request limits',
@@ -114,6 +122,14 @@ window.__ModuleLoader__.load({
         failedReasoning: 'Antigravity 中断前的思考',
         sandbox: '使用 agy 沙箱',
         sandboxHint: '向每个 agy acp 进程传递 --sandbox。',
+        autoApproveTools: '自动批准 Antigravity 工具调用',
+        autoApproveToolsHint: '传递 --dangerously-skip-permissions，让 agy 不再逐个请求工具审批。DSH 的 approval=never 预设会拒绝所有审批请求，必须开启此项才能正常使用工具。',
+        approveRiskTitle: '要自动批准所有 Antigravity 工具吗？',
+        approveRiskBody: 'agy 将直接执行工具，包括 shell 命令与文件写入，不再向 DSH 请求许可。DSH 无法审查、拒绝或审计这些调用，该开关会覆盖你选择的权限预设。',
+        approveRiskTerms: '仅在允许 agy 无人值守操作的目录里使用。关闭该开关即可恢复逐次审批。',
+        approveRiskNote: '确认只会将开关放入草稿，仍需点击“保存更改”才会生效。',
+        approveRiskCancel: '取消',
+        approveRiskConfirm: '我已了解，自动批准',
         allowNonLocalhost: '允许非 localhost 部署',
         allowNonLocalhostHint: '当 DSH Web 监听地址超出 localhost 时，允许模型发现和对话请求。agy 仍使用 Host 所在机器的现有登录。',
         limitsGroup: '请求限制',
@@ -137,6 +153,7 @@ window.__ModuleLoader__.load({
         binaryPath: value.binaryPath ?? '',
         discoveryWorkspace: value.discoveryWorkspace ?? '',
         sandbox: value.sandbox !== false,
+        autoApproveTools: value.autoApproveTools === true,
         allowNonLocalhost: value.allowNonLocalhost === true,
         subagentRoute: value.subagentRoute ?? '',
         requestTimeoutMs: String(value.requestTimeoutMs ?? ''),
@@ -435,7 +452,13 @@ window.__ModuleLoader__.load({
         h('h3', { className: 'agy-native-group-title' }, title), children)
     }
 
-    function TitleRiskDialog(props) {
+    /**
+     * Confirmation dialog shared by the two switches that widen agy's own autonomy.
+     * `key` scopes the element ids and the modal shortcut name so both dialogs can
+     * exist in one document without colliding.
+     */
+    function RiskDialog(props) {
+      const { t, key } = props
       const cancelRef = React.useRef(null)
       const confirmRef = React.useRef(null)
       const dialogRef = React.useRef(null)
@@ -472,7 +495,8 @@ window.__ModuleLoader__.load({
           if (previous?.isConnected) previous.focus()
         }
       }, [])
-      const { t } = props
+      const titleId = `antigravity-${key}-risk-title`
+      const bodyId = `antigravity-${key}-risk-body`
       return ReactDOM.createPortal(h('div', { className: 'agy-native-risk-root', role: 'presentation' },
         h('div', { className: 'agy-native-risk-mask', 'aria-hidden': true, onClick: props.onCancel }),
         h('div', {
@@ -480,22 +504,22 @@ window.__ModuleLoader__.load({
           className: 'agy-native-risk-dialog',
           role: 'dialog',
           'aria-modal': 'true',
-          'aria-labelledby': 'antigravity-title-risk-title',
-          'aria-describedby': 'antigravity-title-risk-body',
+          'aria-labelledby': titleId,
+          'aria-describedby': bodyId,
           tabIndex: -1,
-          'data-shortcut-modal': 'antigravity-title-risk',
+          'data-shortcut-modal': `antigravity-${key}-risk`,
         },
           h('div', { className: 'agy-native-risk-content' },
-            h('h2', { id: 'antigravity-title-risk-title', className: 'agy-native-risk-title' }, t('titleRiskTitle')),
-            h('div', { id: 'antigravity-title-risk-body', className: 'agy-native-risk-body' },
-              h('p', null, t('titleRiskBody')),
-              h('p', null, t('titleRiskTerms')),
-              h('p', { className: 'agy-native-risk-note' }, t('titleRiskNote')),
+            h('h2', { id: titleId, className: 'agy-native-risk-title' }, t(`${key}RiskTitle`)),
+            h('div', { id: bodyId, className: 'agy-native-risk-body' },
+              h('p', null, t(`${key}RiskBody`)),
+              h('p', null, t(`${key}RiskTerms`)),
+              h('p', { className: 'agy-native-risk-note' }, t(`${key}RiskNote`)),
             ),
           ),
           h('div', { className: 'agy-native-risk-footer' },
-            h('button', { ref: cancelRef, type: 'button', className: 'agy-native-secondary-button', onClick: props.onCancel }, t('titleRiskCancel')),
-            h('button', { ref: confirmRef, type: 'button', className: 'agy-native-primary-button', onClick: props.onConfirm }, t('titleRiskConfirm')),
+            h('button', { ref: cancelRef, type: 'button', className: 'agy-native-secondary-button', onClick: props.onCancel }, t(`${key}RiskCancel`)),
+            h('button', { ref: confirmRef, type: 'button', className: 'agy-native-primary-button', onClick: props.onConfirm }, t(`${key}RiskConfirm`)),
           ),
         ),
       ), document.body)
@@ -506,7 +530,7 @@ window.__ModuleLoader__.load({
       const [edits, setEdits] = React.useState({})
       const [saving, setSaving] = React.useState(false)
       const [failed, setFailed] = React.useState(false)
-      const [titleRiskOpen, setTitleRiskOpen] = React.useState(false)
+      const [confirming, setConfirming] = React.useState(undefined)
       const host = toDraft(props.value)
       const draft = {
         ...host,
@@ -556,7 +580,7 @@ window.__ModuleLoader__.load({
             checked: draft.generateTitle,
             disabled,
             onChange: value => {
-              if (value) setTitleRiskOpen(true)
+              if (value) setConfirming('title')
               else edit('generateTitle', false)
             },
           }),
@@ -600,6 +624,17 @@ window.__ModuleLoader__.load({
             checked: draft.sandbox,
             disabled,
             onChange: value => edit('sandbox', value),
+          }),
+          h(SwitchField, {
+            id: 'antigravity-autoApproveTools',
+            label: t('autoApproveTools'),
+            hint: t('autoApproveToolsHint'),
+            checked: draft.autoApproveTools,
+            disabled,
+            onChange: value => {
+              if (value) setConfirming('approve')
+              else edit('autoApproveTools', false)
+            },
           }),
           h(SwitchField, {
             id: 'antigravity-allowNonLocalhost',
@@ -651,12 +686,13 @@ window.__ModuleLoader__.load({
             disabled: disabled || !dirty || invalid,
           }, saving ? t('saving') : t('save')),
         ),
-        titleRiskOpen ? h(TitleRiskDialog, {
+        confirming ? h(RiskDialog, {
           t,
-          onCancel: () => { setTitleRiskOpen(false) },
+          key: confirming,
+          onCancel: () => { setConfirming(undefined) },
           onConfirm: () => {
-            edit('generateTitle', true)
-            setTitleRiskOpen(false)
+            edit(confirming === 'title' ? 'generateTitle' : 'autoApproveTools', true)
+            setConfirming(undefined)
           },
         }) : null,
       )

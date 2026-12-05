@@ -600,6 +600,7 @@ test('discover reuses live sessions and syncConfig invalidates selectively', asy
     binaryPath: process.execPath,
     discoveryWorkspace: cwd,
     sandbox: true,
+    autoApproveTools: false,
     allowNonLocalhost: false,
     subagentRoute: undefined,
     requestTimeoutMs: 30000,
@@ -660,4 +661,39 @@ test('discover reuses live sessions and syncConfig invalidates selectively', asy
   assert.equal(adapter.sessions.size, 0)
   await adapter.listModels(PROVIDER)
   assert.equal(runtime.spawnCalls, 2)
+})
+
+test('forwards agy autonomy flags and restarts sessions when auto-approval changes', async () => {
+  const { cwd, adapter, runtime, sessionId } = await fixture()
+  try {
+    await adapter.listModels(PROVIDER)
+    assert.deepEqual(runtime.spawnArgvs[0].slice(1), ['acp', '--sandbox'])
+    assert(adapter.sessions.size === 0, 'discovery closes its probe process')
+
+    // A live chat session keeps the argv it was started with.
+    await collect(adapter, options(sessionId, [
+      { role: 'user', content: [{ type: 'text', text: 'first turn' }] },
+    ]))
+    assert.equal(adapter.sessions.size, 1)
+    const spawned = runtime.spawnCalls
+
+    // Turning auto-approval on changes the argv, so live processes must be retired.
+    adapter.config = resolveConfig({
+      binaryPath: process.execPath,
+      discoveryWorkspace: cwd,
+      stopGraceMs: 1000,
+      autoApproveTools: true,
+    })
+    assert.deepEqual(adapter.syncConfig(), { changed: true, replaceModels: true })
+    assert.equal(adapter.sessions.size, 0)
+    assert.equal(runtime.spawnCalls, spawned)
+
+    await adapter.listModels(PROVIDER)
+    assert.deepEqual(runtime.spawnArgvs.at(-1).slice(1), ['acp', '--sandbox', '--dangerously-skip-permissions'])
+  } finally {
+    await adapter.dispose()
+    await rm(cwd, { recursive: true, force: true })
+    delete process.env.FAKE_AGY_PROMPT_LOG
+    delete process.env.FAKE_AGY_PROMPT_JSON_LOG
+  }
 })
