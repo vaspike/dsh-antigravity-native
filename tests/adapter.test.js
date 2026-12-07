@@ -90,6 +90,53 @@ test('registers native model metadata and streams append-only follow-ups', async
   }
 })
 
+test('post-turn context injections end the turn without prompting agy', async () => {
+  const { cwd, promptLog, adapter, sessionId } = await fixture()
+  const human = { id: 'human-1', role: 'user', content: [{ type: 'text', text: 'first message' }] }
+  const reply = { id: 'reply-1', role: 'assistant', content: [{ type: 'text', text: 'first response' }] }
+  const settled = {
+    id: 'notice-1',
+    role: 'user',
+    content: [{ type: 'text', text: 'Background subagent gdrive-reader finished. Result: all files synced.' }],
+    source: { kind: 'subagent-settled', form: 'notice', summary: 'Background subagent finished', senderSessionId: 'child-1' },
+  }
+  try {
+    await collect(adapter, options(sessionId, [human]))
+    const chunks = await collect(adapter, options(sessionId, [human, reply, settled]))
+    assert.deepEqual(chunks.at(-1), { type: 'finish', reason: { kind: 'stop' } })
+    const prompts = await readFile(promptLog, 'utf8')
+    assert(!prompts.includes('gdrive-reader finished'), 'host context must not enter the agy conversation')
+    // A history with no trailing injection and no new human turn is a genuine retry.
+    await assert.rejects(() => collect(adapter, options(sessionId, [human, reply])),
+      error => error.code === 'ACP_DUPLICATE_PROMPT')
+  } finally {
+    await adapter.dispose()
+    await rm(cwd, { recursive: true, force: true })
+    delete process.env.FAKE_AGY_PROMPT_LOG
+  }
+})
+
+test('a trailing context injection is never forwarded with the next human turn', async () => {
+  const { cwd, promptLog, adapter, sessionId } = await fixture()
+  try {
+    const relayed = {
+      id: 'relay-1',
+      role: 'user',
+      content: [{ type: 'text', text: 'Agent scout sent a message: files are ready.' }],
+      source: { kind: 'agent-message', form: 'relay', senderSessionId: 'scout' },
+    }
+    const human = { id: 'human-2', role: 'user', content: [{ type: 'text', text: 'new request' }] }
+    await collect(adapter, options(sessionId, [relayed, human]))
+    const prompts = await readFile(promptLog, 'utf8')
+    assert(prompts.includes('new request'))
+    assert(!prompts.includes('Agent scout sent a message'), 'host context must stay on the DSH side')
+  } finally {
+    await adapter.dispose()
+    await rm(cwd, { recursive: true, force: true })
+    delete process.env.FAKE_AGY_PROMPT_LOG
+  }
+})
+
 test('a rejected tool permission denies the action without cancelling the ACP prompt', async t => {
   const { cwd, adapter, sessionId } = await fixture({}, undefined, undefined, {
     request: async () => 'rejected',

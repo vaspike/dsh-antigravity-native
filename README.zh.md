@@ -58,7 +58,7 @@ dsh plugin --profile desktop add dsh-antigravity-native
 - **审批与中断**：权限请求交由 DSH 审批服务处理（将审批策略设为 `ask` 可弹出权限确认卡片）；拒绝时若 `agy` 提供 `reject_once` 则优先选用，不直接中断整轮生成；点击停止会发送 `session/cancel`。
 - **自动批准工具（`autoApproveTools`）**：当 DSH 预设的审批策略为 `never` 时，审批请求在到达任何应答者之前就被判为拒绝，于是 `agy` 的逐次工具审批全部变成静默拒绝——每个工具都不执行，整轮往往以空回复结束（`ACP_PERMISSION_DENIED`）。开启本开关会向 `agy` 传递它自己的 `--dangerously-skip-permissions`，让审批请求根本不产生。默认关闭，开启前需确认风险弹框；开启后 DSH 无法审查、拒绝或审计这些工具调用。
 - **失败尝试的思考保留**：已记录 Antigravity 路由的失败尝试也会在对话中保留可展开的思考行。
-- **操作限制与标题隔离**：重复重试、编辑历史、分叉、重生成与 DSH Compaction 均会被拒绝，以免重演副作用任务。标题生成默认关闭（开启前未达 `agy` 即拒绝）；启用后使用独立的 Utility Session。ACP 初始化会如实上报 `dsh-antigravity-native` 的包名与版本。
+- **操作限制与标题隔离**：重复重试、编辑历史、分叉、重生成与 DSH Compaction 均会被拒绝，以免重演副作用任务；DSH 在一轮结束后追加的宿主上下文（子代理完成通知、转发的 Agent 消息、刷新的时间/记忆快照）会让本轮以 stop 正常结束，而不是被误判为重试报错，并且这些内容不会转发给 `agy`、也不会单独变成一段 prompt。标题生成默认关闭（开启前未达 `agy` 即拒绝）；启用后使用独立的 Utility Session。ACP 初始化会如实上报 `dsh-antigravity-native` 的包名与版本。
 
 ### DSH 原生子代理
 

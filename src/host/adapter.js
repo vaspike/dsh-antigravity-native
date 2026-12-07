@@ -12,6 +12,7 @@ import {
   isHumanMessage,
   MAX_SINGLE_IMAGE_BYTES,
   messageSignature,
+  pendingUserMessages,
   reasoningMetadata,
   utilityPrompt,
 } from './model-utils.js'
@@ -353,13 +354,25 @@ export class AntigravityNativeAdapter extends LlmAdapter {
     if (previousCount > 0 && messageSignature(userMessages[previousCount - 1]) !== binding.lastUserSignature) {
       throw failure('The DSH history no longer matches the agy history. Start a new Antigravity Session instead.', 'ACP_HISTORY_DIVERGED')
     }
-    if (userMessages.length === previousCount) {
-      const source = options.messages.filter(message => message.role === 'user').at(-1)?.source
-      if (source?.kind === 'subagent-settled' && session?.bridge?.ownsChild(source.senderSessionId)) {
-        yield { type: 'finish', reason: { kind: 'stop' } }
-        return
-      }
+    // User-role messages appended since the newest forwarded human turn. DSH
+    // wakes a bound Session after a turn with host context injections (settled
+    // child notices, relayed agent messages, refreshed time/memory snapshots);
+    // they carry no human input, so they must not become an agy prompt of
+    // their own and must not enter the Antigravity conversation at all.
+    const pending = pendingUserMessages(options.messages, previousCount)
+    const pendingHumanMessages = pending.filter(isHumanMessage)
+    if (!pending.length) {
+      // No new human turn and no new host context: this is a retry of a prompt
+      // agy already received, which could re-run side-effecting tools.
       throw failure('This message was already sent to Antigravity. Retry is disabled to prevent duplicate tool execution.', 'ACP_DUPLICATE_PROMPT')
+    }
+    if (!pendingHumanMessages.length) {
+      // Host context arrived with no human input. End the turn instead of
+      // prompting agy: driving the agent from host-generated input would make
+      // this harness a programmatic prompt source, and forwarding the context
+      // would present host data to agy as if the user had written it.
+      yield { type: 'finish', reason: { kind: 'stop' } }
+      return
     }
     this.activePrompts.set(sessionId, (this.activePrompts.get(sessionId) ?? 0) + 1)
     this.clearIdleTimer(sessionId)
@@ -406,13 +419,12 @@ export class AntigravityNativeAdapter extends LlmAdapter {
       } else {
         this.touchSession(sessionId, session)
       }
-      const pendingMessages = userMessages.slice(previousCount)
-      if (hasActiveImages(pendingMessages) && !session.promptCapabilities?.image) {
+      if (hasActiveImages(pendingHumanMessages) && !session.promptCapabilities?.image) {
         throw failure('This Antigravity CLI version does not support image attachments.', 'ACP_IMAGE_UNSUPPORTED')
       }
       let promptBlocks
       try {
-        promptBlocks = await buildPromptBlocks(pendingMessages, {
+        promptBlocks = await buildPromptBlocks(pendingHumanMessages, {
           attachments: this.ctx.get('attachments'),
           imageTarget: ref => this.imageRequestTarget(options.provider, options.model, ref),
           signal: options.signal,
@@ -430,8 +442,8 @@ export class AntigravityNativeAdapter extends LlmAdapter {
         binding = {
           agySessionId: session.sessionId,
           cwd,
-          forwardedUserCount: userMessages.length,
-          lastUserSignature: messageSignature(userMessages.at(-1)),
+          forwardedUserCount: previousCount + pendingHumanMessages.length,
+          lastUserSignature: messageSignature(pendingHumanMessages.at(-1)),
         }
         await this.store.put(sessionId, binding)
         this.assertGeneration(generation)
