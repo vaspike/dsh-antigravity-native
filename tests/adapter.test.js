@@ -93,6 +93,12 @@ test('registers native model metadata and streams append-only follow-ups', async
 test('post-turn context injections end the turn without prompting agy', async () => {
   const { cwd, promptLog, adapter, sessionId } = await fixture()
   const human = { id: 'human-1', role: 'user', content: [{ type: 'text', text: 'first message' }] }
+  const runtimeContext = {
+    id: 'ctx-1',
+    role: 'user',
+    content: [{ type: 'text', text: 'Current date: 2026-12-07' }],
+    source: { kind: 'runtime-context' },
+  }
   const reply = { id: 'reply-1', role: 'assistant', content: [{ type: 'text', text: 'first response' }] }
   const settled = {
     id: 'notice-1',
@@ -102,10 +108,14 @@ test('post-turn context injections end the turn without prompting agy', async ()
   }
   try {
     await collect(adapter, options(sessionId, [human]))
-    const chunks = await collect(adapter, options(sessionId, [human, reply, settled]))
+    // A history with pre-reply runtime-context and no post-turn injection is still a genuine retry.
+    await assert.rejects(() => collect(adapter, options(sessionId, [human, runtimeContext, reply])),
+      error => error.code === 'ACP_DUPLICATE_PROMPT')
+    const chunks = await collect(adapter, options(sessionId, [human, runtimeContext, reply, settled]))
     assert.deepEqual(chunks.at(-1), { type: 'finish', reason: { kind: 'stop' } })
     const prompts = await readFile(promptLog, 'utf8')
     assert(!prompts.includes('gdrive-reader finished'), 'host context must not enter the agy conversation')
+    assert(!prompts.includes('Current date:'), 'runtime-context must not enter the agy conversation')
     // A history with no trailing injection and no new human turn is a genuine retry.
     await assert.rejects(() => collect(adapter, options(sessionId, [human, reply])),
       error => error.code === 'ACP_DUPLICATE_PROMPT')

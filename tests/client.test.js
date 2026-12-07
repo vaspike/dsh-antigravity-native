@@ -18,15 +18,19 @@ async function loadClient() {
   const source = await readFile(new URL('../src/client/index.js', import.meta.url), 'utf8')
   vm.runInNewContext(source, {
     window: { __ModuleLoader__: { load: value => { definition = value } } },
+    document: { body: { nodeName: 'BODY' } },
   })
   const hooks = []
   let hookIndex = 0
   const React = {
-    createElement: (type, props, ...children) => ({
-      type,
-      props: props ?? {},
-      children: children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false),
-    }),
+    createElement: (type, props, ...children) => {
+      const { key: _key, ...rest } = props ?? {}
+      return {
+        type,
+        props: rest,
+        children: children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false),
+      }
+    },
     useState: initial => {
       const index = hookIndex++
       if (!(index in hooks)) hooks[index] = typeof initial === 'function' ? initial() : initial
@@ -318,7 +322,12 @@ test('enabling title generation requires confirmation before staging a save', as
   assert.equal(titleSwitch.props.checked, false)
   let dialog = find(tree, node => node.type?.name === 'RiskDialog')
   assert(dialog, 'Opening title generation must present its risk dialog')
-  assert.equal(dialog.props.key, 'title')
+  assert.equal(dialog.props.kind, 'title')
+  assert.equal(dialog.props.key, undefined)
+  const titlePortal = dialog.type(dialog.props)
+  assert.equal(find(titlePortal.node, node => node.type === 'h2')?.props?.id, 'antigravity-title-risk-title')
+  assert.equal(find(titlePortal.node, node => node.type === 'h2')?.children[0], 'titleRiskTitle')
+  assert(find(titlePortal.node, node => node.props?.['data-shortcut-modal'] === 'antigravity-title-risk'))
   dialog.props.onCancel()
   tree = render()
   assert.equal(find(tree, node => node.props?.id === 'antigravity-generateTitle').props.checked, false)
@@ -364,7 +373,12 @@ test('enabling auto-approval requires its own confirmation before staging a save
   assert.equal(find(tree, node => node.props?.id === 'antigravity-autoApproveTools').props.checked, false)
   let dialog = find(tree, node => node.type?.name === 'RiskDialog')
   assert(dialog, 'Enabling auto-approval must present its risk dialog')
-  assert.equal(dialog.props.key, 'approve')
+  assert.equal(dialog.props.kind, 'approve')
+  assert.equal(dialog.props.key, undefined)
+  const approvePortal = dialog.type(dialog.props)
+  assert.equal(find(approvePortal.node, node => node.type === 'h2')?.props?.id, 'antigravity-approve-risk-title')
+  assert.equal(find(approvePortal.node, node => node.type === 'h2')?.children[0], 'approveRiskTitle')
+  assert(find(approvePortal.node, node => node.props?.['data-shortcut-modal'] === 'antigravity-approve-risk'))
   dialog.props.onCancel()
   tree = render()
   assert.equal(find(tree, node => node.props?.id === 'antigravity-autoApproveTools').props.checked, false)
@@ -397,11 +411,14 @@ async function loadClientWithEffects() {
   const effects = []
   let hookIndex = 0
   const React = {
-    createElement: (type, props, ...children) => ({
-      type,
-      props: props ?? {},
-      children: children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false),
-    }),
+    createElement: (type, props, ...children) => {
+      const { key: _key, ...rest } = props ?? {}
+      return {
+        type,
+        props: rest,
+        children: children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false),
+      }
+    },
     useState: initial => {
       const index = hookIndex++
       if (!(index in hooks)) hooks[index] = typeof initial === 'function' ? initial() : initial

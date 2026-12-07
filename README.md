@@ -90,7 +90,7 @@ Open **Settings → Antigravity** to edit all plugin settings. Edits are staged 
 | `binaryPath` | `agy` | Existing Antigravity CLI executable name or absolute path |
 | `discoveryWorkspace` | — | Optional workspace for model discovery and utility requests (defaults to DSH's process cwd); ordinary sessions always use their own DSH Workspace |
 | `sandbox` | `true` | Pass `--sandbox` to `agy acp` |
-| `autoApproveTools` | `false` | Pass `--dangerously-skip-permissions` to `agy acp` so `agy` never asks for tool permission; required for presets whose approval policy is `never` |
+| `autoApproveTools` | `false` | Pass `--dangerously-skip-permissions` to `agy acp` so `agy` never asks for tool permission; only needed for presets whose approval policy is `never` |
 | `allowNonLocalhost` | `false` | Allow model discovery and prompts when the Host's Web listener binds beyond loopback |
 | `subagentRoute` | — | Non-Antigravity DSH `provider/model` selected or entered for `agy` delegation via DSH's native `spawn` backend; unset disables delegation |
 | `requestTimeoutMs` | `30000` | ACP initialization and model configuration timeout (ms) |

@@ -55,7 +55,7 @@ window.__ModuleLoader__.load({
         sandbox: 'Use the agy sandbox',
         sandboxHint: 'Pass --sandbox to every agy acp process.',
         autoApproveTools: 'Auto-approve Antigravity tools',
-        autoApproveToolsHint: 'Pass --dangerously-skip-permissions so agy never asks for tool permission. Required for DSH presets whose approval policy is never, which reject every ask.',
+        autoApproveToolsHint: 'Pass --dangerously-skip-permissions so agy never asks for tool permission. Only needed for approval=never presets (which reject every ask); presets that ask prompt per tool call normally.',
         approveRiskTitle: 'Auto-approve every Antigravity tool?',
         approveRiskBody: 'agy will run its tools, including shell commands and file writes, without asking DSH for permission. DSH cannot review, deny or audit those calls, and this switch overrides the permission preset you selected.',
         approveRiskTerms: 'Use it only in workspaces where agy is meant to act unattended. Turning it off restores per-tool asks.',
@@ -123,7 +123,7 @@ window.__ModuleLoader__.load({
         sandbox: '使用 agy 沙箱',
         sandboxHint: '向每个 agy acp 进程传递 --sandbox。',
         autoApproveTools: '自动批准 Antigravity 工具调用',
-        autoApproveToolsHint: '传递 --dangerously-skip-permissions，让 agy 不再逐个请求工具审批。DSH 的 approval=never 预设会拒绝所有审批请求，必须开启此项才能正常使用工具。',
+        autoApproveToolsHint: '传递 --dangerously-skip-permissions，让 agy 不再逐个请求工具审批。仅当使用审批策略为 never 的预设（会静默拒绝所有审批）时需要开启；会弹出确认卡片的预设可直接逐次审批。',
         approveRiskTitle: '要自动批准所有 Antigravity 工具吗？',
         approveRiskBody: 'agy 将直接执行工具，包括 shell 命令与文件写入，不再向 DSH 请求许可。DSH 无法审查、拒绝或审计这些调用，该开关会覆盖你选择的权限预设。',
         approveRiskTerms: '仅在允许 agy 无人值守操作的目录里使用。关闭该开关即可恢复逐次审批。',
@@ -454,11 +454,11 @@ window.__ModuleLoader__.load({
 
     /**
      * Confirmation dialog shared by the two switches that widen agy's own autonomy.
-     * `key` scopes the element ids and the modal shortcut name so both dialogs can
+     * `kind` scopes the element ids and the modal shortcut name so both dialogs can
      * exist in one document without colliding.
      */
     function RiskDialog(props) {
-      const { t, key } = props
+      const { t, kind } = props
       const cancelRef = React.useRef(null)
       const confirmRef = React.useRef(null)
       const dialogRef = React.useRef(null)
@@ -495,8 +495,8 @@ window.__ModuleLoader__.load({
           if (previous?.isConnected) previous.focus()
         }
       }, [])
-      const titleId = `antigravity-${key}-risk-title`
-      const bodyId = `antigravity-${key}-risk-body`
+      const titleId = `antigravity-${kind}-risk-title`
+      const bodyId = `antigravity-${kind}-risk-body`
       return ReactDOM.createPortal(h('div', { className: 'agy-native-risk-root', role: 'presentation' },
         h('div', { className: 'agy-native-risk-mask', 'aria-hidden': true, onClick: props.onCancel }),
         h('div', {
@@ -507,19 +507,19 @@ window.__ModuleLoader__.load({
           'aria-labelledby': titleId,
           'aria-describedby': bodyId,
           tabIndex: -1,
-          'data-shortcut-modal': `antigravity-${key}-risk`,
+          'data-shortcut-modal': `antigravity-${kind}-risk`,
         },
           h('div', { className: 'agy-native-risk-content' },
-            h('h2', { id: titleId, className: 'agy-native-risk-title' }, t(`${key}RiskTitle`)),
+            h('h2', { id: titleId, className: 'agy-native-risk-title' }, t(`${kind}RiskTitle`)),
             h('div', { id: bodyId, className: 'agy-native-risk-body' },
-              h('p', null, t(`${key}RiskBody`)),
-              h('p', null, t(`${key}RiskTerms`)),
-              h('p', { className: 'agy-native-risk-note' }, t(`${key}RiskNote`)),
+              h('p', null, t(`${kind}RiskBody`)),
+              h('p', null, t(`${kind}RiskTerms`)),
+              h('p', { className: 'agy-native-risk-note' }, t(`${kind}RiskNote`)),
             ),
           ),
           h('div', { className: 'agy-native-risk-footer' },
-            h('button', { ref: cancelRef, type: 'button', className: 'agy-native-secondary-button', onClick: props.onCancel }, t(`${key}RiskCancel`)),
-            h('button', { ref: confirmRef, type: 'button', className: 'agy-native-primary-button', onClick: props.onConfirm }, t(`${key}RiskConfirm`)),
+            h('button', { ref: cancelRef, type: 'button', className: 'agy-native-secondary-button', onClick: props.onCancel }, t(`${kind}RiskCancel`)),
+            h('button', { ref: confirmRef, type: 'button', className: 'agy-native-primary-button', onClick: props.onConfirm }, t(`${kind}RiskConfirm`)),
           ),
         ),
       ), document.body)
@@ -689,6 +689,7 @@ window.__ModuleLoader__.load({
         confirming ? h(RiskDialog, {
           t,
           key: confirming,
+          kind: confirming,
           onCancel: () => { setConfirming(undefined) },
           onConfirm: () => {
             edit(confirming === 'title' ? 'generateTitle' : 'autoApproveTools', true)

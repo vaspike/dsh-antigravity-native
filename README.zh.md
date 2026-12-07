@@ -90,7 +90,7 @@ dsh plugin --profile desktop add dsh-antigravity-native
 | `binaryPath` | `agy` | 现有 Antigravity CLI 可执行文件名或绝对路径 |
 | `discoveryWorkspace` | — | 可选的模型发现与 Utility 请求工作区（未设置时使用 DSH 进程目录）；普通会话始终使用对应 DSH Session 的工作区 |
 | `sandbox` | `true` | 向 `agy acp` 传递 `--sandbox` |
-| `autoApproveTools` | `false` | 向 `agy acp` 传递 `--dangerously-skip-permissions`，使 `agy` 不再请求工具审批；审批策略为 `never` 的预设必须开启 |
+| `autoApproveTools` | `false` | 向 `agy acp` 传递 `--dangerously-skip-permissions`，使 `agy` 不再请求工具审批；仅审批策略为 `never` 的预设需要开启 |
 | `allowNonLocalhost` | `false` | 当 Host 的 Web 监听地址超出回环地址时，允许模型发现和对话请求 |
 | `subagentRoute` | — | 选择或填写允许 `agy` 通过 DSH 原生 `spawn` 派发子代理的非 Antigravity `provider/model`；留空关闭 |
 | `requestTimeoutMs` | `30000` | ACP 初始化与模型配置超时时间（毫秒） |

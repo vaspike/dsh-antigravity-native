@@ -28,16 +28,18 @@ export function isHumanMessage(message) {
  * Collect every user-role message appended since the newest human turn the
  * agy session already received.
  *
- * Scanning from the end keeps the original interleaved order and stops at the
- * newest forwarded human message, so post-turn host context injections
- * (`subagent-settled`, `agent-message`, `time-context`, `memory`, …) are
- * visible to the caller without changing the human-turn watermark.
+ * Scanning from the end keeps the original interleaved order and stops at either
+ * the newest forwarded human message or the completed assistant reply that
+ * settled after it, so post-turn host context injections (`subagent-settled`,
+ * `agent-message`, `time-context`, `memory`, …) are visible to the caller
+ * without picking up pre-reply `runtime-context` messages on retries.
  */
 export function pendingUserMessages(messages, forwardedHumanCount) {
   const pending = []
   let humansRemaining = messages.filter(isHumanMessage).length
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
+    if (message.role === 'assistant' && humansRemaining <= forwardedHumanCount) break
     if (message.role !== 'user') continue
     if (isHumanMessage(message)) {
       if (humansRemaining <= forwardedHumanCount) break
