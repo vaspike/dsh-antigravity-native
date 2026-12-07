@@ -52,7 +52,8 @@ The first prompt creates an `agy` Session in that DSH Session's working director
 
 ## History, tools, and approvals
 
-- **Independent context ownership**: Antigravity owns its own context, system prompts, tools, token accounting, and KV cache. DSH stores messages only for Chat display; prior DSH history, system prompts, and DSH tool declarations are not sent to `agy`.
+- **Independent context ownership**: Antigravity owns its own context, system prompts, tools, token accounting, and KV cache. DSH stores messages only for Chat display; prior DSH history, system prompts, and DSH tool declarations are not sent to `agy`. Per-turn token/cache usage is forwarded to DSH and aligned to `agy`'s final `usage_update.used` on multi-step tool turns so DSH's context meter reflects real Antigravity occupancy.
+- **Native `/compact` delegation**: In Antigravity-bound Sessions, `/compact` is shadowed at the Agent scope to invoke `agy`'s own `/compact` command (reporting before/after context usage without altering DSH chat history); DSH-native Sessions keep DSH's built-in `/compact` untouched.
 - **In-stream preview links**: Markdown `file://` links, images, autolinks, and reference definitions outside code fences and inline code are rewritten on the fly to local filesystem paths with `#L...` line ranges so DSH opens them in preview.
 - **Tool & plan summaries (`showToolUpdates`)**: ACP tool notifications are never re-executed as DSH tools. When `showToolUpdates` is enabled (default), compact tool call and plan progress summaries are appended to the collapsible thinking (`reasoning`) stream.
 - **Approvals & cancellation**: Tool permission requests route through DSH's approval service (use a DSH preset with approval set to `ask` to review permission cards). Denials select `reject_once` when offered by `agy` without aborting the whole prompt; stopping sends `session/cancel` cleanly.

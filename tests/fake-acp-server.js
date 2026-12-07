@@ -117,6 +117,37 @@ reader.on('line', line => {
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: responseText } })
       return respond({ stopReason: 'end_turn' })
     }
+    if (text === '/compact') {
+      update({ sessionUpdate: 'usage_update', used: 15208, size: 1048576 })
+      return respond({
+        stopReason: 'end_turn',
+        usage: {
+          inputTokens: 3362,
+          outputTokens: 707,
+          cachedReadTokens: 11139,
+          cachedWriteTokens: 0,
+          thoughtTokens: 61,
+          totalTokens: 15208,
+        },
+      })
+    }
+    if (text.includes('usage-multistep')) {
+      update({ sessionUpdate: 'usage_update', used: 11234, size: 1048576 })
+      update({ sessionUpdate: 'usage_update', used: 12569, size: 1048576 })
+      update({ sessionUpdate: 'usage_update', used: 13591, size: 1048576 })
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'usage multistep response' } })
+      return respond({
+        stopReason: 'end_turn',
+        usage: {
+          inputTokens: 8737,
+          outputTokens: 1033,
+          cachedReadTokens: 27624,
+          cachedWriteTokens: 0,
+          thoughtTokens: 767,
+          totalTokens: 37394,
+        },
+      })
+    }
     if (text.includes('usage-full')) {
       update({ sessionUpdate: 'usage_update', used: 10740, size: 1048576 })
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'usage full response' } })

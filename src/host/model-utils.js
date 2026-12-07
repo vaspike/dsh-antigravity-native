@@ -22,16 +22,45 @@ function isTokenCount(value) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
 }
 
-export function normalizeAcpUsage(raw) {
+/**
+ * Normalize an ACP `PromptResponse.usage` payload to DSH's disjoint `TokenUsage` shape.
+ *
+ * In multi-step tool-calling turns, `agy` reports the sum of all internal LLM calls in
+ * `PromptResponse.usage`, while the final `usage_update.used` carries the actual current
+ * context window occupancy. When `contextUsed` is supplied and smaller than the summed
+ * prompt-side buckets, scale the prompt-side buckets to `contextUsed` while preserving
+ * cache ratios so DSH's `ContextMeter` and compaction checks track real context occupancy.
+ */
+export function normalizeAcpUsage(raw, contextUsed) {
   if (!raw || typeof raw !== 'object') return undefined
   if (!isTokenCount(raw.inputTokens) || !isTokenCount(raw.outputTokens)) return undefined
+  let inputTokens = raw.inputTokens
+  let cacheReadTokens = isTokenCount(raw.cachedReadTokens) ? raw.cachedReadTokens : undefined
+  let cacheWriteTokens = isTokenCount(raw.cachedWriteTokens) ? raw.cachedWriteTokens : undefined
+  const reasoningTokens = isTokenCount(raw.thoughtTokens) ? raw.thoughtTokens : undefined
+  let totalTokens = isTokenCount(raw.totalTokens) ? raw.totalTokens : undefined
+
+  const rawPrompt = inputTokens + (cacheReadTokens ?? 0) + (cacheWriteTokens ?? 0)
+  if (isTokenCount(contextUsed) && rawPrompt > contextUsed) {
+    const targetPrompt = contextUsed
+    if (cacheReadTokens !== undefined) {
+      cacheReadTokens = Math.min(targetPrompt, Math.round(targetPrompt * cacheReadTokens / rawPrompt))
+    }
+    if (cacheWriteTokens !== undefined) {
+      const remaining = targetPrompt - (cacheReadTokens ?? 0)
+      cacheWriteTokens = Math.min(remaining, Math.round(targetPrompt * cacheWriteTokens / rawPrompt))
+    }
+    inputTokens = targetPrompt - (cacheReadTokens ?? 0) - (cacheWriteTokens ?? 0)
+    if (totalTokens !== undefined) totalTokens = targetPrompt + raw.outputTokens
+  }
+
   return {
-    inputTokens: raw.inputTokens,
+    inputTokens,
     outputTokens: raw.outputTokens,
-    ...(isTokenCount(raw.cachedReadTokens) ? { cacheReadTokens: raw.cachedReadTokens } : {}),
-    ...(isTokenCount(raw.cachedWriteTokens) ? { cacheWriteTokens: raw.cachedWriteTokens } : {}),
-    ...(isTokenCount(raw.thoughtTokens) ? { reasoningTokens: raw.thoughtTokens } : {}),
-    ...(isTokenCount(raw.totalTokens) ? { totalTokens: raw.totalTokens } : {}),
+    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
   }
 }
 

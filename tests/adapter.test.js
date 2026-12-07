@@ -793,6 +793,42 @@ test('normalizes ACP usage payloads strictly without fabricating zero optional b
   assert.equal(normalizeAcpUsage(null), undefined)
   assert.equal(normalizeAcpUsage({ inputTokens: -0, outputTokens: 1 }), undefined)
   assert.equal(normalizeAcpUsage({ inputTokens: '10', outputTokens: 1 }), undefined)
+
+  // Single-step turns keep raw usage verbatim when prompt tokens fit inside usage_update.used.
+  assert.deepEqual(normalizeAcpUsage({
+    inputTokens: 10594,
+    outputTokens: 25,
+    cachedReadTokens: 0,
+    cachedWriteTokens: 0,
+    thoughtTokens: 23,
+    totalTokens: 10619,
+  }, 10619), {
+    inputTokens: 10594,
+    outputTokens: 25,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 23,
+    totalTokens: 10619,
+  })
+
+  // Multi-step tool turns scale prompt-side buckets down to usage_update.used while preserving cache ratio.
+  const aligned = normalizeAcpUsage({
+    inputTokens: 8737,
+    outputTokens: 1033,
+    cachedReadTokens: 27624,
+    cachedWriteTokens: 0,
+    thoughtTokens: 767,
+    totalTokens: 37394,
+  }, 13591)
+  assert.deepEqual(aligned, {
+    inputTokens: 3266,
+    outputTokens: 1033,
+    cacheReadTokens: 10325,
+    cacheWriteTokens: 0,
+    reasoningTokens: 767,
+    totalTokens: 14624,
+  })
+  assert.equal(aligned.inputTokens + aligned.cacheReadTokens + aligned.cacheWriteTokens, 13591)
 })
 
 test('forwards per-turn usage, adopts usage_update.size per model, and omits usage on error finishes', async t => {
@@ -954,4 +990,81 @@ test('BindingStore persists session bindings and model context windows in separa
   assert.equal(store.getContextWindow('model-a'), undefined)
   await store.close()
   assert.deepEqual(closed, ['antigravity_native', 'antigravity_native_models'])
+})
+
+test('aligns multi-step tool usage to usage_update.used and runs manual /compact via agy without altering DSH history', async t => {
+  const { cwd, promptLog, adapter, sessionId } = await fixture()
+  let maintenanceCalls = 0
+  let busy = false
+  const agent = {
+    id: sessionId,
+    session: { id: sessionId },
+    model: { current: () => ({ provider: PROVIDER, model: 'model-a', reasoningEffort: 'low' }) },
+    runMaintenance: async fn => {
+      if (busy) throw new Error(`agent "${sessionId}" already has active work`)
+      maintenanceCalls += 1
+      return fn(new AbortController().signal)
+    },
+  }
+  adapter.ctx.agents = { get: id => id === sessionId ? agent : undefined }
+  t.after(async () => {
+    await adapter.dispose()
+    await rm(cwd, { recursive: true, force: true })
+    delete process.env.FAKE_AGY_PROMPT_LOG
+    delete process.env.FAKE_AGY_PROMPT_JSON_LOG
+  })
+
+  // Unbound new session reports nothing to compact yet.
+  assert.deepEqual(await adapter.compactSession(agent, '', new AbortController().signal), {
+    kind: 'success',
+    text: 'No Antigravity conversation history to compact yet.',
+  })
+  // Extra arguments are rejected.
+  assert.deepEqual(await adapter.compactSession(agent, 'extra', new AbortController().signal), {
+    kind: 'error',
+    text: 'Usage: /compact (no arguments)',
+  })
+
+  // Turn 1: multi-step tool turn aligns DSH usage prompt buckets to final usage_update.used (13591).
+  const first = await collect(adapter, options(sessionId, [
+    { role: 'user', content: [{ type: 'text', text: 'usage-multistep work' }] },
+  ]))
+  assert.deepEqual(first.at(-2), {
+    type: 'usage',
+    usage: {
+      inputTokens: 3266,
+      outputTokens: 1033,
+      cacheReadTokens: 10325,
+      cacheWriteTokens: 0,
+      reasoningTokens: 767,
+      totalTokens: 14624,
+    },
+  })
+
+  // Busy agent is rejected cleanly.
+  busy = true
+  assert.deepEqual(await adapter.compactSession(agent, '', new AbortController().signal), {
+    kind: 'error',
+    text: 'Antigravity compaction is unavailable while a turn is running.',
+  })
+  busy = false
+
+  // Idle bound session forwards /compact directly to agy without changing DSH binding count.
+  const compacted = await adapter.compactSession(agent, '', new AbortController().signal)
+  assert.equal(maintenanceCalls, 1)
+  assert.deepEqual(compacted, {
+    kind: 'success',
+    text: 'Compacted Antigravity context (13.6k → 15.2k / 1.0M).',
+  })
+  assert.equal(adapter.store.get(sessionId).forwardedUserCount, 1)
+
+  // Follow-up turn continues smoothly without ACP_HISTORY_DIVERGED or ACP_DUPLICATE_PROMPT.
+  const second = await collect(adapter, options(sessionId, [
+    { role: 'user', content: [{ type: 'text', text: 'usage-multistep work' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'usage multistep response' }] },
+    { role: 'user', content: [{ type: 'text', text: 'second message' }] },
+  ]))
+  assert(second.some(chunk => chunk.type === 'text-delta' && chunk.text === 'second response'))
+  const prompts = await readFile(promptLog, 'utf8')
+  assert(prompts.includes('/compact\n---'))
 })

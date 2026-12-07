@@ -18,12 +18,32 @@ export class NativeAcpSession {
     this.process = process
     this.bridge = bridge
     this.onContextWindow = onContextWindow
+    this.lastUsage = undefined
     this.disconnected = undefined
     this.activeUpdate = undefined
   }
 
   get currentModel() {
     return this.configOptions.find(option => option.id === 'model')?.currentValue
+  }
+
+  #observeUsageUpdate(update) {
+    if (update?.sessionUpdate !== 'usage_update') return undefined
+    const used = typeof update.used === 'number' && Number.isSafeInteger(update.used) && update.used >= 0 && !Object.is(update.used, -0)
+      ? update.used
+      : undefined
+    const size = typeof update.size === 'number' && Number.isSafeInteger(update.size) && update.size > 0
+      ? update.size
+      : undefined
+    if (size !== undefined) this.onContextWindow?.(this.currentModel, size)
+    if (used !== undefined || size !== undefined) {
+      this.lastUsage = {
+        used: used ?? this.lastUsage?.used,
+        size: size ?? this.lastUsage?.size,
+      }
+      return { used, size }
+    }
+    return undefined
   }
 
   static async start({ runtime, config, agent, approval, cwd, sessionId, bridge, onDisconnect, onContextWindow }) {
@@ -119,17 +139,14 @@ export class NativeAcpSession {
     let done = false
     let stop = ''
     let resultUsage
+    let turnUsed
     let failure
     this.promptSignal = signal
     this.permissionDenied = false
     this.activeUpdate = params => {
       if (params.sessionId !== this.sessionId || done) return
-      if (params.update?.sessionUpdate === 'usage_update') {
-        const size = params.update.size
-        if (typeof size === 'number' && Number.isSafeInteger(size) && size > 0) {
-          this.onContextWindow?.(this.currentModel, size)
-        }
-      }
+      const observed = this.#observeUsageUpdate(params.update)
+      if (observed?.used !== undefined) turnUsed = observed.used
       queue.push(...mapper.update(params.update))
       wake?.()
     }
@@ -170,13 +187,59 @@ export class NativeAcpSession {
       } else if (!mapper.hasText && stop === 'end_turn') {
         reason = { kind: 'error', failure: { code: 'ACP_EMPTY_RESPONSE', message: 'Antigravity returned an empty response.' } }
       }
-      const usage = reason.kind !== 'error' ? normalizeAcpUsage(resultUsage) : undefined
+      const contextUsed = turnUsed !== undefined && turnUsed > 0 ? turnUsed : undefined
+      const usage = reason.kind !== 'error' ? normalizeAcpUsage(resultUsage, contextUsed) : undefined
       if (usage) yield { type: 'usage', usage }
       yield { type: 'finish', reason }
     } finally {
       this.activeUpdate = undefined
       this.promptSignal = undefined
       endBridgePrompt?.()
+      if (!done || signal?.aborted) {
+        const process = this.process
+        if (process) {
+          await process.cancel(this.sessionId).catch(error => { this.disconnected ??= error })
+          await this.close()
+        }
+      }
+    }
+  }
+
+  async compact(signal) {
+    if (!this.process) throw new Error('Antigravity process is unavailable')
+    if (this.activeUpdate) throw new Error('Antigravity prompt is already running')
+    const before = this.lastUsage ? { ...this.lastUsage } : undefined
+    let done = false
+    let afterUsed
+    let afterSize
+    let text = ''
+    this.promptSignal = signal
+    this.permissionDenied = false
+    this.activeUpdate = params => {
+      if (params.sessionId !== this.sessionId || done) return
+      const observed = this.#observeUsageUpdate(params.update)
+      if (observed?.used !== undefined) afterUsed = observed.used
+      if (observed?.size !== undefined) afterSize = observed.size
+      if (params.update?.sessionUpdate === 'agent_message_chunk' && params.update.content?.type === 'text') {
+        text += params.update.content.text ?? ''
+      }
+    }
+    try {
+      const result = await this.process.prompt(this.sessionId, '/compact', signal)
+      done = true
+      const used = afterUsed ?? this.lastUsage?.used
+      const size = afterSize ?? this.lastUsage?.size
+      const contextUsed = afterUsed !== undefined && afterUsed > 0 ? afterUsed : undefined
+      return {
+        stopReason: result.stopReason,
+        before,
+        after: { used, size },
+        usage: normalizeAcpUsage(result.usage, contextUsed),
+        text: text.trim(),
+      }
+    } finally {
+      this.activeUpdate = undefined
+      this.promptSignal = undefined
       if (!done || signal?.aborted) {
         const process = this.process
         if (process) {

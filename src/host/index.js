@@ -1,6 +1,7 @@
 import { Config, resolveConfig } from './config.js'
 import { BindingStore } from './binding-store.js'
 import { AntigravityNativeAdapter, PROVIDER } from './adapter.js'
+import { AntigravityCompactCommand } from './compact-command.js'
 import { ModelFamilyGuard } from './model-family-guard.js'
 
 export const name = 'antigravity-native'
@@ -33,6 +34,8 @@ export async function apply(ctx, input) {
     })
     const guard = new ModelFamilyGuard(ctx)
     guard.install()
+    const compactCommand = new AntigravityCompactCommand(ctx, adapter, store)
+    compactCommand.install()
     ctx.effect(() => () => {
       active = false
       return adapter.dispose()

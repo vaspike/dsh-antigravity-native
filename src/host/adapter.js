@@ -49,6 +49,28 @@ function failure(message, code) {
   return new LlmError(message, code)
 }
 
+function formatTokenCount(count) {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`
+  if (count >= 1_000) return `${(count / 1_000).toFixed(1)}k`
+  return String(count)
+}
+
+function formatCompactSummary(result) {
+  const beforeUsed = result.before?.used
+  const afterUsed = result.after?.used
+  const size = result.after?.size ?? result.before?.size
+  if (afterUsed !== undefined && size !== undefined) {
+    if (beforeUsed !== undefined && beforeUsed > 0) {
+      return `Compacted Antigravity context (${formatTokenCount(beforeUsed)} → ${formatTokenCount(afterUsed)} / ${formatTokenCount(size)}).`
+    }
+    return `Compacted Antigravity context (${formatTokenCount(afterUsed)} / ${formatTokenCount(size)}).`
+  }
+  if (afterUsed !== undefined) {
+    return `Compacted Antigravity context (${formatTokenCount(afterUsed)} tokens).`
+  }
+  return 'Compacted Antigravity conversation history.'
+}
+
 function classify(error) {
   if (error instanceof LlmError) return error
   if (error instanceof AntigravityError) return failure(error.message, error.code)
@@ -412,50 +434,8 @@ export class AntigravityNativeAdapter extends LlmAdapter {
     }
     this.activePrompts.set(sessionId, (this.activePrompts.get(sessionId) ?? 0) + 1)
     this.clearIdleTimer(sessionId)
-    session = this.sessions.get(sessionId)
     try {
-      if (!session?.process || session.disconnected) {
-        if (session) {
-          this.sessions.delete(sessionId)
-          await session.close()
-        }
-        const route = parseSubagentRoute(config.subagentRoute)
-        let bridge
-        if (route) {
-          try {
-            if (!isLocalDeployment(this.ctx)) throw new Error('Native DSH delegation requires a loopback-only DSH listener.')
-            bridge = await openSubagentBridge({ ctx: this.ctx, agent, route })
-          } catch (error) {
-            throw failure(`Native DSH delegation is unavailable: ${error.message}`, 'ACP_SUBAGENTS_UNAVAILABLE')
-          }
-        }
-        try {
-          session = await NativeAcpSession.start({
-            runtime: this.ctx.subprocess,
-            config,
-            agent,
-            approval: this.ctx.get('approval'),
-            cwd,
-            sessionId: binding?.agySessionId,
-            bridge,
-            onContextWindow: (model, size) => this.recordContextWindow(model, size),
-            onDisconnect: exitedSession => {
-              if (this.sessions.get(sessionId) === exitedSession) {
-                this.clearIdleTimer(sessionId)
-                this.sessions.delete(sessionId)
-              }
-            },
-          })
-          this.assertGeneration(generation)
-        } catch (error) {
-          await session?.close()
-          throw classify(error)
-        }
-        this.touchSession(sessionId, session)
-        this.evictExcessSessions(sessionId)
-      } else {
-        this.touchSession(sessionId, session)
-      }
+      session = await this.acquireSession({ sessionId, agent, cwd, binding, config, generation })
       if (hasActiveImages(pendingHumanMessages) && !session.promptCapabilities?.image) {
         throw failure('This Antigravity CLI version does not support image attachments.', 'ACP_IMAGE_UNSUPPORTED')
       }
@@ -489,21 +469,145 @@ export class AntigravityNativeAdapter extends LlmAdapter {
         throw classify(error)
       }
     } finally {
-      const remaining = (this.activePrompts.get(sessionId) ?? 1) - 1
-      if (remaining > 0) this.activePrompts.set(sessionId, remaining)
-      else {
-        this.activePrompts.delete(sessionId)
-        if (session && this.sessions.get(sessionId) === session) {
-          if (session.disconnected || !session.process) {
-            this.sessions.delete(sessionId)
-          } else {
-            this.touchSession(sessionId, session)
-            this.scheduleIdleEviction(sessionId, session)
-          }
+      this.releaseSessionPrompt(sessionId, session)
+    }
+  }
+
+  async acquireSession({ sessionId, agent, cwd, binding, config, generation }) {
+    let session = this.sessions.get(sessionId)
+    if (!session?.process || session.disconnected) {
+      if (session) {
+        this.sessions.delete(sessionId)
+        await session.close()
+      }
+      const route = parseSubagentRoute(config.subagentRoute)
+      let bridge
+      if (route) {
+        try {
+          if (!isLocalDeployment(this.ctx)) throw new Error('Native DSH delegation requires a loopback-only DSH listener.')
+          bridge = await openSubagentBridge({ ctx: this.ctx, agent, route })
+        } catch (error) {
+          throw failure(`Native DSH delegation is unavailable: ${error.message}`, 'ACP_SUBAGENTS_UNAVAILABLE')
         }
-        this.evictExcessSessions(sessionId)
+      }
+      try {
+        session = await NativeAcpSession.start({
+          runtime: this.ctx.subprocess,
+          config,
+          agent,
+          approval: this.ctx.get('approval'),
+          cwd,
+          sessionId: binding?.agySessionId,
+          bridge,
+          onContextWindow: (model, size) => this.recordContextWindow(model, size),
+          onDisconnect: exitedSession => {
+            if (this.sessions.get(sessionId) === exitedSession) {
+              this.clearIdleTimer(sessionId)
+              this.sessions.delete(sessionId)
+            }
+          },
+        })
+        this.assertGeneration(generation)
+      } catch (error) {
+        await session?.close()
+        throw classify(error)
+      }
+      this.touchSession(sessionId, session)
+      this.evictExcessSessions(sessionId)
+    } else {
+      this.touchSession(sessionId, session)
+    }
+    return session
+  }
+
+  releaseSessionPrompt(sessionId, session) {
+    const remaining = (this.activePrompts.get(sessionId) ?? 1) - 1
+    if (remaining > 0) {
+      this.activePrompts.set(sessionId, remaining)
+      return
+    }
+    this.activePrompts.delete(sessionId)
+    if (session && this.sessions.get(sessionId) === session) {
+      if (session.disconnected || !session.process) {
+        this.sessions.delete(sessionId)
+      } else {
+        this.touchSession(sessionId, session)
+        this.scheduleIdleEviction(sessionId, session)
       }
     }
+    this.evictExcessSessions(sessionId)
+  }
+
+  async compactSession(agent, rawInput = '', signal) {
+    if (typeof rawInput === 'string' && rawInput.trim().length > 0) {
+      return { kind: 'error', text: 'Usage: /compact (no arguments)' }
+    }
+    if (signal?.aborted) return { kind: 'error', text: 'Antigravity compaction cancelled.' }
+    const config = snapshotConfig(this.config)
+    const generation = this.configGeneration
+    try {
+      this.assertGeneration(generation)
+      this.assertDeployment(config)
+    } catch (error) {
+      return { kind: 'error', text: error.message }
+    }
+    const sessionId = agent.session?.id ?? agent.id
+    const binding = await this.store.get(sessionId)
+    if (!binding) {
+      return { kind: 'success', text: 'No Antigravity conversation history to compact yet.' }
+    }
+    const cwd = this.ctx.workingDirectory.get(agent.session)
+    if (binding.cwd !== cwd) {
+      return { kind: 'error', text: 'The workspace of an Antigravity-bound Session cannot change. Start a new Session in the other directory.' }
+    }
+
+    const run = async operationSignal => {
+      if (operationSignal?.aborted) return { kind: 'error', text: 'Antigravity compaction cancelled.' }
+      if ((this.activePrompts.get(sessionId) ?? 0) > 0) {
+        return { kind: 'error', text: 'Antigravity compaction is unavailable while a turn is running.' }
+      }
+      this.activePrompts.set(sessionId, (this.activePrompts.get(sessionId) ?? 0) + 1)
+      this.clearIdleTimer(sessionId)
+      let session
+      try {
+        session = await this.acquireSession({ sessionId, agent, cwd, binding, config, generation })
+        const selection = agent.model?.current?.()
+        if (selection?.provider === PROVIDER && selection.model) {
+          await session.applySelection(selection.model, selection.reasoningEffort)
+          this.assertGeneration(generation)
+        }
+        const result = await session.compact(operationSignal)
+        if (operationSignal?.aborted || result.stopReason === 'cancelled') {
+          return { kind: 'error', text: 'Antigravity compaction cancelled.' }
+        }
+        if (result.stopReason !== 'end_turn') {
+          return { kind: 'error', text: `Antigravity compaction ended without completing (${result.stopReason}).` }
+        }
+        return { kind: 'success', text: formatCompactSummary(result) }
+      } catch (error) {
+        if (operationSignal?.aborted) return { kind: 'error', text: 'Antigravity compaction cancelled.' }
+        const classified = classify(error)
+        return { kind: 'error', text: classified.message }
+      } finally {
+        this.releaseSessionPrompt(sessionId, session)
+      }
+    }
+
+    if (typeof agent.runMaintenance === 'function') {
+      try {
+        return await agent.runMaintenance(agentSignal => {
+          const combined = signal ? AbortSignal.any([agentSignal, signal]) : agentSignal
+          return run(combined)
+        })
+      } catch (error) {
+        if (signal?.aborted) return { kind: 'error', text: 'Antigravity compaction cancelled.' }
+        if (/already has active work/i.test(error?.message ?? '')) {
+          return { kind: 'error', text: 'Antigravity compaction is unavailable while a turn is running.' }
+        }
+        return { kind: 'error', text: error?.message || 'Antigravity compaction failed.' }
+      }
+    }
+    return run(signal)
   }
 
   async dispose() {
