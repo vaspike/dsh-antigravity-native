@@ -95,14 +95,14 @@ dsh plugin --profile desktop add dsh-antigravity-native
 | `subagentRoute` | — | 选择或填写允许 `agy` 通过 DSH 原生 `spawn` 派发子代理的非 Antigravity `provider/model`；留空关闭 |
 | `requestTimeoutMs` | `30000` | ACP 初始化与模型配置超时时间（毫秒） |
 | `stopGraceMs` | `5000` | 终止托管子进程前等待 EOF 的宽限时间（毫秒） |
-| `contextWindow` | `200000` | 在 `agy` 通过 `usage_update.size` 上报模型真实窗口前的默认上下文窗口（保持默认值时会自动采用模型实际回报的窗口，手动修改后会以设置值为准） |
+| `contextWindow` | — | 可选的上下文窗口手动覆盖值；留空时会自动探测并持久化各模型的 `usage_update.size`（首次对话前默认兜底 `200000`） |
 | `maxPromptBytes` | `180000` | Utility 请求序列化后的最大字节上限 |
 
 ## 已知限制
 
 - 不会导入在 DSH 之外已存在的 `agy` 历史会话。
 - 已绑定 Antigravity 的 Session 不支持编辑历史、分叉、重生成和 DSH Compaction。
-- DSH 核心的 `compaction-basic` 在同一 Session 内切换模型时，会拿当前上下文占用去比对目标模型的 `contextWindow`；当目标模型尚未探测到实际窗口（仍用默认 `200000`）或真实上下文接近上限并触发压缩检查时，仍可能报 `MODEL_SWITCH_COMPACTION_FAILED`。插件在 `contextWindow` 保持默认值时会自动采用 `agy` 下发的 `usage_update.size`，必要时也可在 **设置 → Antigravity** 调大 `contextWindow`，或新开 Session。
+- DSH 核心的 `compaction-basic` 在同一 Session 内切换模型时，会拿当前上下文占用去比对目标模型的 `contextWindow`；当目标模型尚未探测到实际窗口（仍用默认兜底 `200000`）或真实上下文接近上限并触发压缩检查时，仍可能报 `MODEL_SWITCH_COMPACTION_FAILED`。将 `contextWindow` 留空时，插件会自动探测并持久化各模型的 `usage_update.size`；必要时也可在 **设置 → Antigravity** 填写手动覆盖值，或新开 Session。
 - 不渲染完整的交互式 ACP 工具卡片、Diff 视图与 Artifacts；开启 `showToolUpdates` 时会在可折叠思考过程中展示精简工具与计划摘要。
 - 当 `agy` 与 DSH 附件服务均可用时，支持图片附件（`PNG`、`JPEG`、`WebP`、`GIF`）通过 ACP 图片块原生发送；非图片文件附件尚未原生透传。
 - 模型选择器中的体系过滤通过自动恢复非法选择与执行前拒绝实现，而非 Core 选择钩子。

@@ -691,3 +691,47 @@ test('subagentRoute renders a filtered dropdown catalog, supports refresh/fallba
     assert(find(rendered, node => node.type === 'option' && node.props?.value === 'openai/gpt-5'))
   }
 })
+
+test('contextWindow is optional: clearing unsets it for auto-detection and invalid values block saving', async () => {
+  const { plugin, beginRender } = await loadClient()
+  let registration
+  const calls = []
+  const form = {
+    mutate: async (ops, revision) => { calls.push({ ops, revision }); return true },
+  }
+  plugin.apply({
+    locale: { register: () => () => {}, bind: () => key => key },
+    configForms: { get: () => form, whileServed: (_namespaces, register) => register() },
+    slots: {
+      inject: (_name, register) => register(),
+      register: (options, component) => { registration = { ...options, component }; return () => {} },
+    },
+    effect: effect => effect(),
+  })
+  const render = mountEditor(registration, { beginRender }, { ...acceptedValue, contextWindow: 250000 })
+  let tree = render()
+  let field = find(tree, node => node.props?.id === 'antigravity-contextWindow')
+  assert.equal(field.props.value, '250000')
+  assert.equal(field.props.placeholder, 'contextWindowPlaceholder')
+
+  // Invalid numeric input disables saving.
+  field.props.onChange('0')
+  tree = render()
+  field = find(tree, node => node.props?.id === 'antigravity-contextWindow')
+  assert.equal(field.props.invalid, true)
+  assert.equal(find(tree, node => node.props?.type === 'submit').props.disabled, true)
+
+  // Clearing to empty is valid and unsets contextWindow.
+  field.props.onChange('')
+  tree = render()
+  field = find(tree, node => node.props?.id === 'antigravity-contextWindow')
+  assert.equal(field.props.invalid, undefined)
+  assert.equal(find(tree, node => node.props?.type === 'submit').props.disabled, false)
+  tree.props.onSubmit({ preventDefault: () => {} })
+  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].ops.length, 1)
+  assert.equal(calls[0].ops[0].op, 'unset')
+  assert.deepEqual([...calls[0].ops[0].path], ['contextWindow'])
+})

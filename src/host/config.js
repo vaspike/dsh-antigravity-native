@@ -13,7 +13,7 @@ export const Config = z.object({
   subagentRoute: z.string().volatile(),
   requestTimeoutMs: z.natural().default(30000).volatile(),
   stopGraceMs: z.natural().default(5000).volatile(),
-  contextWindow: z.natural().default(DEFAULT_CONTEXT_WINDOW).volatile(),
+  contextWindow: z.natural().volatile(),
   maxPromptBytes: z.natural().default(180000).volatile(),
 })
 
@@ -28,6 +28,7 @@ function read(value) {
 }
 
 function validateField(key, value) {
+  if (key === 'contextWindow' && value === undefined) return
   if (numericKeys.has(key)) {
     if (!Number.isSafeInteger(value) || value <= 0 || value > 2147483647) {
       throw new Error(`${key} must be a positive integer no greater than 2147483647`)

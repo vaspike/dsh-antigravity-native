@@ -152,22 +152,35 @@ export class AntigravityNativeAdapter extends LlmAdapter {
     this.catalog = undefined
     this.discovery = undefined
     this.preferFreshDiscovery = false
-    this.discoveredContextWindows.clear()
+    this.clearDiscoveredContextWindows()
     this.retireAllSessions()
   }
 
+  clearDiscoveredContextWindows() {
+    this.discoveredContextWindows.clear()
+    void this.store?.clearContextWindows?.()?.catch?.(error => {
+      this.ctx.logger?.warn?.(`antigravity-native: failed to clear cached model context windows: ${String(error)}`)
+    })
+  }
+
   effectiveContextWindow(model, config) {
-    if (config.contextWindow !== DEFAULT_CONTEXT_WINDOW) return config.contextWindow
-    return this.discoveredContextWindows.get(model) ?? config.contextWindow
+    if (config.contextWindow !== undefined) return config.contextWindow
+    return this.discoveredContextWindows.get(model)
+      ?? this.store?.getContextWindow?.(model)
+      ?? DEFAULT_CONTEXT_WINDOW
   }
 
   recordContextWindow(model, size) {
     if (!model || !Number.isSafeInteger(size) || size <= 0) return
-    if (this.discoveredContextWindows.get(model) === size) return
+    const current = this.discoveredContextWindows.get(model) ?? this.store?.getContextWindow?.(model)
     this.discoveredContextWindows.set(model, size)
+    if (current === size) return
+    void this.store?.putContextWindow?.(model, size)?.catch?.(error => {
+      this.ctx.logger?.warn?.(`antigravity-native: failed to persist model context window: ${String(error)}`)
+    })
     if (this.disposed) return
     try {
-      if (snapshotConfig(this.config).contextWindow !== DEFAULT_CONTEXT_WINDOW) return
+      if (snapshotConfig(this.config).contextWindow !== undefined) return
     } catch {
       return
     }
@@ -191,7 +204,7 @@ export class AntigravityNativeAdapter extends LlmAdapter {
       this.catalog = undefined
       this.discovery = undefined
       this.preferFreshDiscovery = discoveryChanged && !restartAll
-      if (restartAll) this.discoveredContextWindows.clear()
+      if (restartAll) this.clearDiscoveredContextWindows()
     }
     if (restartAll || restartBridge) {
       this.retireAllSessions()

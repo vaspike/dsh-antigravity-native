@@ -95,14 +95,14 @@ Open **Settings → Antigravity** to edit all plugin settings. Edits are staged 
 | `subagentRoute` | — | Non-Antigravity DSH `provider/model` selected or entered for `agy` delegation via DSH's native `spawn` backend; unset disables delegation |
 | `requestTimeoutMs` | `30000` | ACP initialization and model configuration timeout (ms) |
 | `stopGraceMs` | `5000` | EOF grace period (ms) before terminating a managed subprocess |
-| `contextWindow` | `200000` | Default context window reported to DSH before `agy` emits `usage_update.size` for a model (automatically adopts the model's reported size when left at the default; editing overrides it) |
+| `contextWindow` | — | Optional manual override for context window metadata reported to DSH; leave unset to auto-detect and persist each model's `usage_update.size` (defaults to `200000` before a model's first prompt) |
 | `maxPromptBytes` | `180000` | Maximum serialized utility prompt size in bytes |
 
 ## Known limitations
 
 - Existing `agy` Sessions created outside DSH are not imported.
 - Editing, forking, regeneration, and DSH compaction are rejected for Antigravity-bound Sessions.
-- Because `compaction-basic` checks accumulated conversation usage against `contextWindow` when switching models in the same Session, switching to an unprobed model or near a model's real window threshold can still fail with `MODEL_SWITCH_COMPACTION_FAILED`; the plugin now adopts `agy`'s `usage_update.size` automatically when `contextWindow` is left at its default (`200000`), and you can raise `contextWindow` in **Settings → Antigravity** or start a new Session if needed.
+- Because `compaction-basic` checks accumulated conversation usage against `contextWindow` when switching models in the same Session, switching to an unprobed model or near a model's real window threshold can still fail with `MODEL_SWITCH_COMPACTION_FAILED`; leaving `contextWindow` unset lets the plugin auto-detect and persist each model's `usage_update.size` (falling back to `200000` before its first prompt), and you can still set an explicit override in **Settings → Antigravity** or start a new Session if needed.
 - Full interactive ACP tool cards, diffs, and artifacts are not rendered; when `showToolUpdates` is enabled, compact tool call and plan summaries appear inside the collapsible thinking block.
 - Image attachments (`PNG`, `JPEG`, `WebP`, `GIF`) are forwarded natively when supported by both `agy` and DSH's attachment store; non-image file attachments are not forwarded natively.
 - Model-family filtering in the picker is enforced via automatic selection restoration and execution-time rejection rather than a Core selection hook.

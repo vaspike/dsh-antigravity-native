@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { AntigravityNativeAdapter, PROVIDER } from '../src/host/adapter.js'
+import { BindingStore } from '../src/host/binding-store.js'
 import { resolveConfig } from '../src/host/config.js'
 import { normalizeAcpUsage } from '../src/host/model-utils.js'
 import { TestSubprocessRuntime } from './runtime.js'
@@ -12,9 +13,15 @@ import { TestSubprocessRuntime } from './runtime.js'
 const fakeServer = fileURLToPath(new URL('./fake-acp-server.js', import.meta.url))
 
 class MemoryStore {
-  constructor() { this.values = new Map() }
+  constructor() {
+    this.values = new Map()
+    this.contextWindows = new Map()
+  }
   get(id) { return this.values.get(id) }
   async put(id, value) { this.values.set(id, value) }
+  getContextWindow(model) { return this.contextWindows.get(model) }
+  async putContextWindow(model, contextWindow) { this.contextWindows.set(model, contextWindow) }
+  async clearContextWindows() { this.contextWindows.clear() }
   async close() {}
 }
 
@@ -807,10 +814,11 @@ test('forwards per-turn usage, adopts usage_update.size per model, and omits usa
     subagentRoute: undefined,
     requestTimeoutMs: 30000,
     stopGraceMs: 1000,
-    contextWindow: 200000,
+    contextWindow: undefined,
     maxPromptBytes: 180000,
   }
   const refs = Object.fromEntries(Object.keys(state).map(key => [key, { get: () => state[key] }]))
+  const store = new MemoryStore()
   const ctx = {
     subprocess: runtime,
     agents: {
@@ -819,11 +827,13 @@ test('forwards per-turn usage, adopts usage_update.size per model, and omits usa
     workingDirectory: { get: () => cwd },
     get: name => name === 'approval' ? { request: async () => 'rejected' } : undefined,
   }
-  const adapter = new AntigravityNativeAdapter(resolveConfig(refs), ctx, new MemoryStore(), {
+  const adapter = new AntigravityNativeAdapter(resolveConfig(refs), ctx, store, {
     onModelsUpdated: () => { modelUpdates += 1 },
   })
+  const restartedAdapter = new AntigravityNativeAdapter(resolveConfig(refs), ctx, store)
   t.after(async () => {
     await adapter.dispose()
+    await restartedAdapter.dispose()
     await rm(cwd, { recursive: true, force: true })
   })
 
@@ -846,8 +856,11 @@ test('forwards per-turn usage, adopts usage_update.size per model, and omits usa
   assert.equal(fullChunks.at(-1).type, 'finish')
   assert.equal(fullChunks.at(-1).reason.kind, 'stop')
   assert.equal(modelUpdates, 1)
+  assert.equal(store.getContextWindow('model-a'), 1048576)
   assert.equal((await adapter.resolveModel(PROVIDER, 'model-a')).context.contextWindow, 1048576)
   assert.equal((await adapter.resolveModel(PROVIDER, 'model-b')).context.contextWindow, 200000)
+  // A fresh adapter reading the same persisted store restores the model window immediately.
+  assert.equal((await restartedAdapter.resolveModel(PROVIDER, 'model-a')).context.contextWindow, 1048576)
 
   const nullableChunks = await collect(adapter, options(sessionId, [
     { role: 'user', content: [{ type: 'text', text: 'usage-full turn' }] },
@@ -874,6 +887,15 @@ test('forwards per-turn usage, adopts usage_update.size per model, and omits usa
   // An explicit user contextWindow override takes precedence over auto-detected sizes.
   state.contextWindow = 300000
   assert.equal((await adapter.resolveModel(PROVIDER, 'model-a')).context.contextWindow, 300000)
+  // Clearing contextWindow back to undefined resumes auto-detected persisted sizes.
+  state.contextWindow = undefined
+  assert.equal((await adapter.resolveModel(PROVIDER, 'model-a')).context.contextWindow, 1048576)
+
+  // Changing a spawn-affecting option clears persisted discovered windows so a new agy binary re-probes cleanly.
+  state.sandbox = false
+  assert.deepEqual(adapter.syncConfig(), { changed: true, replaceModels: true })
+  assert.equal(store.getContextWindow('model-a'), undefined)
+  assert.equal((await restartedAdapter.resolveModel(PROVIDER, 'model-a')).context.contextWindow, 200000)
 
   // A permission-denied turn converted into an error finish must not report usage.
   const deniedChunks = await collect(adapter, options(deniedSessionId, [
@@ -881,4 +903,55 @@ test('forwards per-turn usage, adopts usage_update.size per model, and omits usa
   ]))
   assert.equal(deniedChunks.some(chunk => chunk.type === 'usage'), false)
   assert.equal(deniedChunks.at(-1).reason.failure.code, 'ACP_PERMISSION_DENIED')
+})
+
+test('BindingStore persists session bindings and model context windows in separate domains', async () => {
+  const opened = []
+  const closed = []
+  const makeDomain = name => {
+    const tables = new Map()
+    return {
+      table: tableName => {
+        if (!tables.has(tableName)) tables.set(tableName, new Map())
+        const records = tables.get(tableName)
+        return {
+          get: key => records.get(key),
+          put: async (key, value) => { records.set(key, value) },
+          keys: () => records.keys(),
+          deleteMany: async keys => {
+            let count = 0
+            for (const key of keys) if (records.delete(key)) count += 1
+            return count
+          },
+        }
+      },
+      close: async () => { closed.push(name) },
+    }
+  }
+  const store = await BindingStore.open({
+    storageDomain: {
+      open: async spec => {
+        opened.push({ name: spec.name, version: spec.version })
+        return makeDomain(spec.name)
+      },
+    },
+  })
+  assert.deepEqual(opened, [
+    { name: 'antigravity_native', version: 1 },
+    { name: 'antigravity_native_models', version: 1 },
+  ])
+  await store.put('session-1', {
+    agySessionId: 'agy-1',
+    cwd: '/tmp',
+    forwardedUserCount: 1,
+    lastUserSignature: 'sig',
+  })
+  assert.equal(store.get('session-1').agySessionId, 'agy-1')
+  assert.equal(store.getContextWindow('model-a'), undefined)
+  await store.putContextWindow('model-a', 1048576)
+  assert.equal(store.getContextWindow('model-a'), 1048576)
+  await store.clearContextWindows()
+  assert.equal(store.getContextWindow('model-a'), undefined)
+  await store.close()
+  assert.deepEqual(closed, ['antigravity_native', 'antigravity_native_models'])
 })

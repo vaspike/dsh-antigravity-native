@@ -70,7 +70,8 @@ window.__ModuleLoader__.load({
         stopGraceMs: 'Process stop grace',
         stopGraceMsHint: 'Milliseconds to wait for EOF before terminating a managed process.',
         contextWindow: 'Context window metadata',
-        contextWindowHint: 'Default token window reported to DSH before agy announces a model’s usage_update.size; editing overrides auto-detection.',
+        contextWindowHint: 'Leave blank to auto-detect each model’s usage_update.size (defaults to 200000 before first prompt). Enter a positive integer to override.',
+        contextWindowPlaceholder: 'Auto-detect (default 200000)',
         maxPromptBytes: 'Maximum Utility prompt bytes',
         maxPromptBytesHint: 'Largest serialized Utility request accepted by the plugin.',
         invalidNumber: 'Enter a positive integer no greater than 2147483647',
@@ -138,7 +139,8 @@ window.__ModuleLoader__.load({
         stopGraceMs: '进程停止宽限',
         stopGraceMsHint: '终止托管进程前等待 EOF 的毫秒数。',
         contextWindow: '上下文窗口元数据',
-        contextWindowHint: '在 agy 通过 usage_update.size 上报模型实际窗口前使用的默认 Token 上限；手动修改后会覆盖自动探测值。',
+        contextWindowHint: '留空则自动探测各模型的 usage_update.size（首次对话前默认 200000）；填写正整数可手动覆盖。',
+        contextWindowPlaceholder: '自动探测（默认 200000）',
         maxPromptBytes: 'Utility 提示词字节上限',
         maxPromptBytesHint: '插件接受的序列化 Utility 请求最大字节数。',
         invalidNumber: '请输入不大于 2147483647 的正整数',
@@ -287,7 +289,9 @@ window.__ModuleLoader__.load({
         errors.subagentRoute = true
       }
       for (const key of numberFields) {
-        const value = Number(draft[key])
+        const raw = draft[key].trim()
+        if (key === 'contextWindow' && !raw) continue
+        const value = Number(raw)
         if (!Number.isSafeInteger(value) || value <= 0 || value > 2147483647) errors[key] = true
       }
       return errors
@@ -300,6 +304,10 @@ window.__ModuleLoader__.load({
         if (key === 'discoveryWorkspace' || key === 'subagentRoute') {
           ops.push(edit.value.trim()
             ? { op: 'set', path: [key], value: key === 'subagentRoute' ? edit.value.trim() : edit.value }
+            : { op: 'unset', path: [key] })
+        } else if (key === 'contextWindow') {
+          ops.push(edit.value.trim()
+            ? { op: 'set', path: [key], value: Number(edit.value.trim()) }
             : { op: 'unset', path: [key] })
         } else {
           ops.push({ op: 'set', path: [key], value: numberFields.includes(key) ? Number(edit.value) : edit.value })
@@ -667,6 +675,7 @@ window.__ModuleLoader__.load({
             invalid: errors[key],
             numeric: true,
             value: draft[key],
+            placeholder: key === 'contextWindow' ? t('contextWindowPlaceholder') : undefined,
             disabled: saving,
             readOnly: !props.writable,
             onChange: value => edit(key, value),

@@ -7,7 +7,7 @@ test('leaves discoveryWorkspace unset by default and resolves the fallback expli
   assert.equal(config.generateTitle, false)
   assert.equal(config.showToolUpdates, true)
   assert.equal(config.allowNonLocalhost, false)
-  assert.equal(config.contextWindow, 200000)
+  assert.equal(config.contextWindow, undefined)
   assert.equal(config.discoveryWorkspace, undefined)
   assert.equal(resolveDiscoveryWorkspace(config), process.cwd())
 })
@@ -17,6 +17,8 @@ test('honors an explicit discoveryWorkspace and rejects a blank override', () =>
   assert.equal(config.generateTitle, false)
   assert.equal(resolveDiscoveryWorkspace(config), '/tmp/custom-workspace')
   assert.throws(() => resolveConfig({ discoveryWorkspace: '   ' }), /must not be empty when configured/)
+  assert.equal(resolveConfig({ contextWindow: 250000 }).contextWindow, 250000)
+  assert.throws(() => resolveConfig({ contextWindow: 0 }), /must be a positive integer/)
 })
 
 test('exposes every preference as a live-editable volatile field', () => {

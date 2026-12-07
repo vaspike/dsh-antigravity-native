@@ -8,20 +8,40 @@ const bindingSchema = z.object({
   lastUserSignature: z.string(),
 })
 
+const modelContextSchema = z.object({
+  contextWindow: z.number().int().positive(),
+})
+
 export const bindingDomain = defineDomain({
   name: 'antigravity_native',
   version: 1,
   tables: { bindings: domainTable(bindingSchema) },
 })
 
+export const modelContextDomain = defineDomain({
+  name: 'antigravity_native_models',
+  version: 1,
+  invalidRecords: 'backup-and-skip',
+  tables: { context_windows: domainTable(modelContextSchema) },
+})
+
 export class BindingStore {
-  constructor(domain) {
+  constructor(domain, modelDomain) {
     this.domain = domain
     this.table = domain.table('bindings')
+    this.modelDomain = modelDomain
+    this.contextWindows = modelDomain?.table('context_windows')
   }
 
   static async open(ctx) {
-    return new BindingStore(await ctx.storageDomain.open(bindingDomain))
+    const domain = await ctx.storageDomain.open(bindingDomain)
+    try {
+      const modelDomain = await ctx.storageDomain.open(modelContextDomain)
+      return new BindingStore(domain, modelDomain)
+    } catch (error) {
+      await domain.close()
+      throw error
+    }
   }
 
   get(sessionId) {
@@ -32,7 +52,25 @@ export class BindingStore {
     await this.table.put(sessionId, record)
   }
 
+  getContextWindow(model) {
+    return this.contextWindows?.get(model)?.contextWindow
+  }
+
+  async putContextWindow(model, contextWindow) {
+    if (!this.contextWindows) return
+    await this.contextWindows.put(model, { contextWindow })
+  }
+
+  async clearContextWindows() {
+    if (!this.contextWindows) return
+    const keys = [...this.contextWindows.keys()]
+    if (keys.length > 0) await this.contextWindows.deleteMany(keys)
+  }
+
   async close() {
-    await this.domain.close()
+    await Promise.allSettled([
+      this.domain.close(),
+      this.modelDomain?.close(),
+    ])
   }
 }
