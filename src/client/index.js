@@ -87,6 +87,27 @@ window.__ModuleLoader__.load({
         turnUsageConsumed: 'Usage {total}',
         turnUsageModel: 'Provider / model',
         turnUsageReasoning: ' ({tokens} reasoning)',
+        quotaTitle: 'Antigravity quota',
+        quotaCardTitle: 'Account quota remaining',
+        quotaCardHint: 'Queried via agy usage --json using your existing agy login (does not consume model quota).',
+        quotaLoading: 'Checking Antigravity quota…',
+        quotaRefreshing: 'Refreshing…',
+        quotaRefresh: 'Refresh',
+        quotaRetry: 'Retry',
+        quotaUnavailable: 'Could not load Antigravity quota.',
+        quotaEmpty: 'No quota buckets returned by agy.',
+        quotaActiveGroup: 'Active',
+        quotaFiveHour: '5-hour remaining',
+        quotaWeekly: '7-day remaining',
+        quotaPillLabel: '5h/7d',
+        quotaPillError: 'Quota !',
+        quotaResetAt: 'Resets in {countdown} ({time})',
+        quotaResetCountdown: 'Resets in {countdown}',
+        quotaRefreshingSoon: 'Refreshing soon',
+        quotaResetDaysHours: '{days}d {hours}h',
+        quotaResetHoursMinutes: '{hours}h {minutes}m',
+        quotaResetMinutes: '{minutes}m',
+        quotaUpdatedAt: 'Updated {time}',
       },
       zh: {
         nav: 'Antigravity',
@@ -168,6 +189,27 @@ window.__ModuleLoader__.load({
         turnUsageConsumed: '用量 {total}',
         turnUsageModel: '提供方 / 模型',
         turnUsageReasoning: '（其中推理 {tokens}）',
+        quotaTitle: 'Antigravity 配额',
+        quotaCardTitle: '账户配额剩余',
+        quotaCardHint: '通过现有 agy 登录调用 agy usage --json 查询，不消耗模型配额。',
+        quotaLoading: '正在查询 Antigravity 配额…',
+        quotaRefreshing: '刷新中…',
+        quotaRefresh: '刷新',
+        quotaRetry: '重试',
+        quotaUnavailable: '无法获取 Antigravity 配额。',
+        quotaEmpty: 'agy 未返回配额分组数据。',
+        quotaActiveGroup: '当前',
+        quotaFiveHour: '5 小时剩余',
+        quotaWeekly: '7 天剩余',
+        quotaPillLabel: '5h/7d',
+        quotaPillError: '配额 !',
+        quotaResetAt: '{countdown}后刷新（{time}）',
+        quotaResetCountdown: '{countdown}后刷新',
+        quotaRefreshingSoon: '即将刷新',
+        quotaResetDaysHours: '{days} 天 {hours} 小时',
+        quotaResetHoursMinutes: '{hours} 小时 {minutes} 分钟',
+        quotaResetMinutes: '{minutes} 分钟',
+        quotaUpdatedAt: '更新于 {time}',
       },
     }
     const numberFields = ['requestTimeoutMs', 'stopGraceMs', 'contextWindow', 'maxPromptBytes']
@@ -757,6 +799,7 @@ window.__ModuleLoader__.load({
           h('h2', { className: 'agy-native-title' }, t('title')),
           h('p', { className: 'agy-native-intro' }, t('intro')),
         ),
+        props.quota ? h(QuotaCard, { quota: props.quota, t }) : null,
         content,
       )
     }
@@ -814,6 +857,24 @@ window.__ModuleLoader__.load({
       .agy-native-risk-footer { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 0 24px; }
       .agy-native-loading { display: flex; justify-content: center; padding: 32px; }
       .agy-native-spinner { box-sizing: border-box; width: 20px; height: 20px; border: 2px solid var(--dsw-alias-border-l3); border-top-color: var(--dsw-alias-brand-primary); border-radius: 50%; animation: agy-native-spin 800ms linear infinite; }
+      .agy-native-quota-card { margin-bottom: 16px; padding: 14px 16px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-lg, 12px); background: var(--dsw-alias-bg-layer-2, transparent); }
+      .agy-native-quota-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .agy-native-quota-title { margin: 0; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+      .agy-native-quota-hint { margin: 4px 0 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+      .agy-native-quota-groups { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+      .agy-native-quota-group { padding-top: 10px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+      .agy-native-quota-group:first-child { padding-top: 0; border-top: 0; }
+      .agy-native-quota-group-name { font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+      .agy-native-quota-group-desc { margin: 2px 0 6px; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
+      .agy-native-quota-buckets { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 16px; margin-top: 6px; }
+      .agy-native-quota-bucket { display: flex; flex-direction: column; gap: 4px; }
+      .agy-native-quota-bucket-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 18px; }
+      .agy-native-quota-bucket-label { color: var(--dsw-alias-label-secondary); }
+      .agy-native-quota-bucket-pct { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-primary); }
+      .agy-native-quota-bar { height: 5px; border-radius: 999px; background: var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2)); overflow: hidden; }
+      .agy-native-quota-fill { height: 100%; border-radius: 999px; background: var(--dsw-alias-brand-primary, #2563eb); transition: width 160ms ease; }
+      .agy-native-quota-reset { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+      .agy-native-quota-meta { margin: 10px 0 0; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }
       @keyframes agy-native-spin { to { transform: rotate(360deg); } }
       @media (pointer: coarse) { .agy-native-input { height: 40px; font-size: 16px; line-height: 24px; } }
       @media (prefers-reduced-motion: reduce) { .agy-native-thumb { transition: none; } .agy-native-spinner { animation-duration: 1600ms; } }
@@ -914,6 +975,298 @@ window.__ModuleLoader__.load({
 
     const ANTIGRAVITY_USAGE_PROJECTION = 'antigravityNativeUsage'
     const ANTIGRAVITY_TURN_USAGE_PROJECTION = 'antigravityNativeTurnUsage'
+    const QUOTA_ROUTE = '/api/antigravity-native/quota'
+    const CLIENT_QUOTA_STALE_MS = 60 * 1000
+
+    function resolveFetchCarrier() {
+      if (typeof globalThis !== 'undefined' && typeof globalThis.__DSH_TRANSPORT__?.fetch === 'function') {
+        return globalThis.__DSH_TRANSPORT__.fetch
+      }
+      if (typeof fetch === 'function') return fetch
+      return undefined
+    }
+
+    function quotaRouteUrl(refresh) {
+      const path = refresh ? `${QUOTA_ROUTE}?refresh=1` : QUOTA_ROUTE
+      if (typeof document !== 'undefined' && typeof document.baseURI === 'string' && document.baseURI) {
+        try {
+          return new URL(path, document.baseURI).toString()
+        } catch {
+          return path
+        }
+      }
+      return path
+    }
+
+    function createQuotaStore() {
+      let state = { status: 'idle', refreshing: false, data: null, error: null }
+      let inFlight = null
+      const listeners = new Set()
+
+      function publish(next) {
+        state = next
+        for (const listener of [...listeners]) listener()
+      }
+
+      async function load(forceRefresh) {
+        const carrier = resolveFetchCarrier()
+        if (!carrier) {
+          publish({ ...state, status: state.data ? 'ready' : 'error', refreshing: false, error: 'Fetch transport unavailable' })
+          return
+        }
+        if (inFlight && !forceRefresh) return inFlight
+        publish({
+          ...state,
+          status: state.data ? 'ready' : 'loading',
+          refreshing: true,
+          error: state.data ? state.error : null,
+        })
+        const run = (async () => {
+          try {
+            const response = await carrier(quotaRouteUrl(forceRefresh), {
+              method: 'GET',
+              credentials: 'same-origin',
+            })
+            let body
+            try {
+              body = await response.json()
+            } catch {
+              body = null
+            }
+            if (!response.ok || !body?.ok || !body.quota) {
+              const message = typeof body?.message === 'string' && body.message.trim()
+                ? body.message.trim()
+                : `HTTP ${response.status}`
+              publish({
+                status: state.data ? 'ready' : 'error',
+                refreshing: false,
+                data: state.data,
+                error: message,
+              })
+              return
+            }
+            publish({
+              status: 'ready',
+              refreshing: false,
+              data: body.quota,
+              error: null,
+            })
+          } catch (error) {
+            const message = error instanceof Error && error.message ? error.message : String(error)
+            publish({
+              status: state.data ? 'ready' : 'error',
+              refreshing: false,
+              data: state.data,
+              error: message,
+            })
+          } finally {
+            if (inFlight === run) inFlight = null
+          }
+        })()
+        inFlight = run
+        return run
+      }
+
+      return {
+        getSnapshot: () => state,
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+        ensureLoaded() {
+          if (state.status === 'idle') void load(false)
+        },
+        refresh() {
+          void load(true)
+        },
+        maybeRefreshAfterTurn() {
+          if (state.refreshing) return
+          if (!state.data) {
+            if (state.status === 'idle') void load(false)
+            return
+          }
+          if ((Date.now() - state.data.fetchedAt) >= CLIENT_QUOTA_STALE_MS) {
+            void load(false)
+          }
+        },
+      }
+    }
+
+    function useQuotaSnapshot(quota) {
+      const [snapshot, setSnapshot] = React.useState(() => quota.getSnapshot())
+      React.useEffect(() => {
+        setSnapshot(quota.getSnapshot())
+        return quota.subscribe(() => setSnapshot(quota.getSnapshot()))
+      }, [quota])
+      return snapshot
+    }
+
+    function pad2(value) {
+      return String(value).padStart(2, '0')
+    }
+
+    function formatClockTime(epochMs) {
+      const date = new Date(epochMs)
+      if (Number.isNaN(date.getTime())) return ''
+      return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
+    }
+
+    function formatShortLocalTime(iso, now = Date.now()) {
+      const date = new Date(iso)
+      if (Number.isNaN(date.getTime())) return ''
+      const current = new Date(now)
+      const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+      if (date.getFullYear() === current.getFullYear()
+        && date.getMonth() === current.getMonth()
+        && date.getDate() === current.getDate()) {
+        return time
+      }
+      return `${pad2(date.getMonth() + 1)}/${pad2(date.getDate())} ${time}`
+    }
+
+    function formatQuotaReset(iso, t, now = Date.now()) {
+      if (!iso) return null
+      const target = Date.parse(iso)
+      if (!Number.isFinite(target) || target <= 0) return null
+      const diffMs = target - now
+      if (diffMs <= 0) return t('quotaRefreshingSoon')
+      const totalMinutes = Math.max(1, Math.ceil(diffMs / 60_000))
+      const days = Math.floor(totalMinutes / (60 * 24))
+      const hours = Math.floor((totalMinutes % (60 * 24)) / 60)
+      const minutes = totalMinutes % 60
+      let countdown
+      if (days > 0) countdown = t('quotaResetDaysHours', { days, hours })
+      else if (hours > 0) countdown = t('quotaResetHoursMinutes', { hours, minutes })
+      else countdown = t('quotaResetMinutes', { minutes })
+      const localTime = formatShortLocalTime(iso, now)
+      return localTime
+        ? t('quotaResetAt', { countdown, time: localTime })
+        : t('quotaResetCountdown', { countdown })
+    }
+
+    function isFiveHourBucket(bucket) {
+      return bucket?.window === '5h' || /5h|five/i.test(bucket?.id ?? '') || /5h|five/i.test(bucket?.name ?? '')
+    }
+
+    function isWeeklyBucket(bucket) {
+      return bucket?.window === 'weekly' || /week|7d/i.test(bucket?.id ?? '') || /week|7d/i.test(bucket?.name ?? '')
+    }
+
+    function orderQuotaBuckets(buckets) {
+      const list = Array.isArray(buckets) ? [...buckets] : []
+      return list.sort((left, right) => {
+        const rank = bucket => (isFiveHourBucket(bucket) ? 0 : isWeeklyBucket(bucket) ? 1 : 2)
+        return rank(left) - rank(right)
+      })
+    }
+
+    function selectPrimaryQuotaGroup(groups, activeModel) {
+      if (!Array.isArray(groups) || groups.length === 0) return undefined
+      if (typeof activeModel === 'string' && activeModel.trim()) {
+        const normalized = activeModel.toLowerCase()
+        if (/claude|gpt|openai|anthropic/.test(normalized)) {
+          const match = groups.find(group => /claude|gpt/i.test(`${group.name} ${group.description ?? ''}`))
+          if (match) return match
+        }
+        if (/gemini|orchestrator/.test(normalized)) {
+          const match = groups.find(group => /gemini/i.test(`${group.name} ${group.description ?? ''}`))
+          if (match) return match
+        }
+        const direct = groups.find(group =>
+          `${group.name} ${group.description ?? ''}`.toLowerCase().includes(normalized))
+        if (direct) return direct
+      }
+      return groups[0]
+    }
+
+    const QUOTA_BAR_COLOR = 'var(--dsw-alias-brand-primary, #2563eb)'
+
+    function quotaBucketLabel(bucket, t) {
+      if (isFiveHourBucket(bucket)) return t('quotaFiveHour')
+      if (isWeeklyBucket(bucket)) return t('quotaWeekly')
+      return bucket.name || bucket.window
+    }
+
+    function QuotaIcon() {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 14,
+        height: 14,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.35,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        style: { width: '14px', height: '14px', flex: 'none' },
+      },
+      h('circle', { cx: 8, cy: 8, r: 5.5 }),
+      h('path', { d: 'M8 5v3.25l2.25 1.5' }))
+    }
+
+    function QuotaCard({ quota, t }) {
+      const snapshot = useQuotaSnapshot(quota)
+      React.useEffect(() => {
+        quota.ensureLoaded()
+      }, [quota])
+
+      const groups = snapshot.data?.groups ?? []
+      return h('section', { className: 'agy-native-quota-card', 'aria-label': t('quotaCardTitle') },
+        h('div', { className: 'agy-native-quota-head' },
+          h('div', null,
+            h('h3', { className: 'agy-native-quota-title' }, t('quotaCardTitle')),
+            h('p', { className: 'agy-native-quota-hint' }, t('quotaCardHint')),
+          ),
+          h('button', {
+            type: 'button',
+            className: 'agy-native-inline-button',
+            disabled: snapshot.refreshing,
+            onClick: () => quota.refresh(),
+          }, snapshot.refreshing ? t('quotaRefreshing') : t('quotaRefresh')),
+        ),
+        snapshot.status === 'loading' && !snapshot.data
+          ? h('p', { className: 'agy-native-quota-meta', role: 'status' }, t('quotaLoading'))
+          : null,
+        snapshot.error
+          ? h('p', { className: 'agy-native-invalid', role: 'alert', style: { marginTop: '8px' } },
+            snapshot.error || t('quotaUnavailable'))
+          : null,
+        groups.length > 0
+          ? h('div', { className: 'agy-native-quota-groups' },
+            groups.map(group => h('div', { key: group.name, className: 'agy-native-quota-group' },
+              h('div', { className: 'agy-native-quota-group-name' }, group.name),
+              group.description ? h('p', { className: 'agy-native-quota-group-desc' }, group.description) : null,
+              h('div', { className: 'agy-native-quota-buckets' },
+                orderQuotaBuckets(group.buckets).map(bucket => {
+                  const resetText = formatQuotaReset(bucket.resetTime, t)
+                  return h('div', { key: bucket.id, className: 'agy-native-quota-bucket' },
+                    h('div', { className: 'agy-native-quota-bucket-row' },
+                      h('span', { className: 'agy-native-quota-bucket-label' }, quotaBucketLabel(bucket, t)),
+                      h('span', { className: 'agy-native-quota-bucket-pct' }, `${bucket.remainingPercent}%`),
+                    ),
+                    h('div', { className: 'agy-native-quota-bar', 'aria-hidden': true },
+                      h('div', {
+                        className: 'agy-native-quota-fill',
+                        style: {
+                          width: `${Math.max(0, Math.min(100, bucket.remainingPercent))}%`,
+                        },
+                      }),
+                    ),
+                    resetText ? h('span', { className: 'agy-native-quota-reset' }, resetText) : null,
+                  )
+                }),
+              ),
+            )),
+          )
+          : (snapshot.status === 'ready' && !snapshot.error
+            ? h('p', { className: 'agy-native-quota-meta' }, t('quotaEmpty'))
+            : null),
+        snapshot.data?.fetchedAt
+          ? h('p', { className: 'agy-native-quota-meta' },
+            t('quotaUpdatedAt', { time: formatClockTime(snapshot.data.fetchedAt) }))
+          : null,
+      )
+    }
 
     function formatCompactTokens(value) {
       const scaled = candidate => (candidate >= 100
@@ -1450,6 +1803,334 @@ window.__ModuleLoader__.load({
       })
     }
 
+    /**
+     * Additive `conversation.composer.dock` pill visible only on Antigravity sessions,
+     * showing 5-hour and 7-day remaining quota for the active model group with a
+     * click-open dialog listing all groups and a manual refresh control.
+     */
+    function ComposerQuotaPill({ useProjection, quota, t }) {
+      const selection = useProjection?.('modelSelection')
+      const agyUsage = useProjection?.(ANTIGRAVITY_USAGE_PROJECTION)
+      const activeRoute = selection?.next ?? selection?.lastUsed
+      const isAntigravity = activeRoute?.provider === PROVIDER || Boolean(agyUsage)
+      const activeModel = activeRoute?.provider === PROVIDER ? activeRoute.model : undefined
+      const snapshot = useQuotaSnapshot(quota)
+      const [open, setOpen] = React.useState(false)
+      const [hovered, setHovered] = React.useState(false)
+      const [panelPosition, setPanelPosition] = React.useState(null)
+      const rootRef = React.useRef(null)
+      const panelRef = React.useRef(null)
+      const lastUsageTotalRef = React.useRef(0)
+
+      const usageTotal = agyUsage
+        ? (agyUsage.uncachedInputTokens ?? 0)
+          + (agyUsage.cacheReadTokens ?? 0)
+          + (agyUsage.cacheWriteTokens ?? 0)
+          + (agyUsage.outputTokens ?? 0)
+        : 0
+
+      React.useEffect(() => {
+        if (!isAntigravity) {
+          if (open) setOpen(false)
+          return
+        }
+        quota.ensureLoaded()
+      }, [isAntigravity, quota, open])
+
+      React.useEffect(() => {
+        if (!isAntigravity) return
+        if (usageTotal > 0 && usageTotal !== lastUsageTotalRef.current) {
+          const hadPrevious = lastUsageTotalRef.current > 0
+          lastUsageTotalRef.current = usageTotal
+          if (hadPrevious) quota.maybeRefreshAfterTurn()
+        }
+      }, [isAntigravity, usageTotal, quota])
+
+      React.useEffect(() => {
+        if (!open) return undefined
+        const updatePosition = () => {
+          const rect = rootRef.current?.getBoundingClientRect?.()
+          if (!rect || typeof window === 'undefined') return
+          const viewportWidth = window.innerWidth || 0
+          const viewportHeight = window.innerHeight || 0
+          const left = Math.max(12, Math.min(rect.left, Math.max(12, viewportWidth - 332)))
+          const bottom = Math.max(12, viewportHeight - rect.top + 8)
+          setPanelPosition({ left, bottom })
+        }
+        updatePosition()
+        const onKeyDown = event => {
+          if (event?.key === 'Escape') setOpen(false)
+        }
+        const onPointerDown = event => {
+          const target = event?.target
+          if (rootRef.current?.contains?.(target) || panelRef.current?.contains?.(target)) return
+          setOpen(false)
+        }
+        document.addEventListener?.('keydown', onKeyDown)
+        document.addEventListener?.('pointerdown', onPointerDown)
+        window.addEventListener?.('resize', updatePosition)
+        return () => {
+          document.removeEventListener?.('keydown', onKeyDown)
+          document.removeEventListener?.('pointerdown', onPointerDown)
+          window.removeEventListener?.('resize', updatePosition)
+        }
+      }, [open])
+
+      if (!isAntigravity) return null
+
+      const groups = snapshot.data?.groups ?? []
+      const primaryGroup = selectPrimaryQuotaGroup(groups, activeModel)
+      const fiveHour = primaryGroup?.buckets?.find(isFiveHourBucket)
+      const weekly = primaryGroup?.buckets?.find(isWeeklyBucket)
+
+      const parts = []
+      if (fiveHour) parts.push(`5h ${fiveHour.remainingPercent}%`)
+      if (weekly) parts.push(`7d ${weekly.remainingPercent}%`)
+
+      let pillText
+      if (parts.length > 0) {
+        pillText = parts.join(' · ')
+      } else if (snapshot.status === 'loading' || snapshot.refreshing) {
+        pillText = `${t('quotaPillLabel')} …`
+      } else if (snapshot.error) {
+        pillText = t('quotaPillError')
+      } else {
+        pillText = t('quotaPillLabel')
+      }
+
+      const pillAnchorStyle = {
+        display: 'inline-flex',
+        minWidth: 0,
+        fontSize: 'calc(var(--dsh-content-font-size-secondary, 13px) - 1px)',
+        lineHeight: 'calc(20px + var(--dsh-content-font-delta-secondary, 0px))',
+      }
+      const buttonStyle = {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '6px',
+        boxSizing: 'border-box',
+        maxWidth: '100%',
+        padding: '1px 8px',
+        border: 'none',
+        borderRadius: 'var(--dsw-radius-sm, 6px)',
+        background: open || hovered
+          ? 'var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12))'
+          : 'transparent',
+        color: open || hovered
+          ? 'var(--dsw-alias-label-secondary, #374151)'
+          : 'var(--dsw-alias-label-tertiary, #6b7280)',
+        font: 'inherit',
+        fontVariantNumeric: 'tabular-nums',
+        lineHeight: 'inherit',
+        whiteSpace: 'nowrap',
+        cursor: 'pointer',
+      }
+      const panelStyle = {
+        position: 'fixed',
+        zIndex: 1100,
+        boxSizing: 'border-box',
+        width: 'max-content',
+        minWidth: 'min(320px, calc(100vw - 24px))',
+        maxWidth: 'min(420px, calc(100vw - 24px))',
+        padding: '16px',
+        border: '1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.2))',
+        borderRadius: 'var(--dsw-radius-lg, 12px)',
+        background: 'var(--dsw-specific-menu, #ffffff)',
+        backdropFilter: 'var(--dsw-menu-backdrop-filter, none)',
+        boxShadow: 'var(--dsw-elevation-prominent, 0 12px 32px rgba(0, 0, 0, 0.16))',
+        fontSize: '12px',
+        lineHeight: '18px',
+        color: 'var(--dsw-alias-label-secondary, #374151)',
+        cursor: 'default',
+        maxHeight: 'calc(100dvh - 24px)',
+        overflowX: 'hidden',
+        overflowY: 'auto',
+        left: `${panelPosition?.left ?? 12}px`,
+        bottom: `${panelPosition?.bottom ?? 56}px`,
+        margin: 0,
+      }
+
+      const dialog = open && typeof document !== 'undefined' && document.body
+        ? ReactDOM.createPortal(
+          h('div', {
+            ref: panelRef,
+            role: 'dialog',
+            'aria-label': t('quotaTitle'),
+            style: panelStyle,
+          },
+          h('div', {
+            style: {
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '16px',
+              marginBottom: '8px',
+              color: 'var(--dsw-alias-label-primary, #111827)',
+              fontWeight: 500,
+            },
+          },
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+            h(QuotaIcon),
+            t('quotaTitle'),
+          ),
+          h('button', {
+            type: 'button',
+            disabled: snapshot.refreshing,
+            onClick: () => quota.refresh(),
+            style: {
+              border: 0,
+              padding: 0,
+              background: 'transparent',
+              font: 'inherit',
+              fontSize: '12px',
+              color: snapshot.refreshing
+                ? 'var(--dsw-alias-label-tertiary, #6b7280)'
+                : 'var(--dsw-alias-state-business-primary, #2563eb)',
+              cursor: snapshot.refreshing ? 'default' : 'pointer',
+            },
+          }, snapshot.refreshing ? t('quotaRefreshing') : t('quotaRefresh'))),
+          h('div', {
+            'aria-hidden': true,
+            style: {
+              marginBottom: '10px',
+              borderTop: '0.5px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2))',
+            },
+          }),
+          snapshot.status === 'loading' && !snapshot.data
+            ? h('p', { style: { margin: 0, color: 'var(--dsw-alias-label-tertiary, #6b7280)' } }, t('quotaLoading'))
+            : null,
+          snapshot.error
+            ? h('p', { style: { margin: '0 0 8px', color: 'var(--dsw-alias-state-error-primary, #dc2626)' } },
+              snapshot.error || t('quotaUnavailable'))
+            : null,
+          groups.length > 0
+            ? h('div', {
+              'data-antigravity-quota-groups': '',
+              style: { display: 'flex', flexDirection: 'column', gap: '12px' },
+            },
+            groups.map((group, groupIndex) => {
+              const isActiveGroup = primaryGroup && group.name === primaryGroup.name
+              return h('div', {
+                key: group.name,
+                style: groupIndex > 0
+                  ? { paddingTop: '10px', borderTop: '0.5px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2))' }
+                  : undefined,
+              },
+              h('div', {
+                style: {
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  marginBottom: '6px',
+                  color: 'var(--dsw-alias-label-primary, #111827)',
+                  fontWeight: 500,
+                },
+              },
+              h('span', null, group.name),
+              isActiveGroup
+                ? h('span', {
+                  style: {
+                    fontSize: '11px',
+                    lineHeight: '16px',
+                    padding: '0 6px',
+                    borderRadius: '999px',
+                    background: 'var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.14))',
+                    color: 'var(--dsw-alias-label-secondary, #374151)',
+                    fontWeight: 400,
+                  },
+                }, t('quotaActiveGroup'))
+                : null),
+              h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+                orderQuotaBuckets(group.buckets).map(bucket => {
+                  const resetText = formatQuotaReset(bucket.resetTime, t)
+                  return h('div', { key: bucket.id, style: { display: 'flex', flexDirection: 'column', gap: '3px' } },
+                    h('div', {
+                      style: {
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: '12px',
+                        fontVariantNumeric: 'tabular-nums',
+                      },
+                    },
+                    h('span', { style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)' } },
+                      quotaBucketLabel(bucket, t)),
+                    h('span', { style: { color: 'var(--dsw-alias-label-primary, #111827)', fontWeight: 500 } },
+                      `${bucket.remainingPercent}%`)),
+                    h('div', {
+                      'aria-hidden': true,
+                      style: {
+                        height: '5px',
+                        borderRadius: '999px',
+                        background: 'var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2))',
+                        overflow: 'hidden',
+                      },
+                    },
+                    h('div', {
+                      style: {
+                        height: '100%',
+                        width: `${Math.max(0, Math.min(100, bucket.remainingPercent))}%`,
+                        borderRadius: '999px',
+                        background: QUOTA_BAR_COLOR,
+                      },
+                    })),
+                    resetText
+                      ? h('span', {
+                        style: {
+                          fontSize: '11px',
+                          lineHeight: '16px',
+                          color: 'var(--dsw-alias-label-tertiary, #6b7280)',
+                          fontVariantNumeric: 'tabular-nums',
+                        },
+                      }, resetText)
+                      : null,
+                  )
+                }),
+              ))
+            }))
+            : null,
+          snapshot.data?.fetchedAt
+            ? h('p', {
+              style: {
+                margin: '10px 0 0',
+                fontSize: '11px',
+                lineHeight: '16px',
+                color: 'var(--dsw-alias-label-tertiary, #6b7280)',
+              },
+            }, t('quotaUpdatedAt', { time: formatClockTime(snapshot.data.fetchedAt) }))
+            : null),
+          document.body,
+        )
+        : null
+
+      return h('span', { ref: rootRef, style: pillAnchorStyle, 'data-composer-stat': 'antigravity-quota' },
+        h('button', {
+          type: 'button',
+          style: buttonStyle,
+          'aria-haspopup': 'dialog',
+          'aria-expanded': open,
+          'aria-label': `${t('quotaTitle')}: ${pillText}`,
+          title: open ? undefined : `${t('quotaTitle')}: ${pillText}`,
+          onMouseEnter: () => setHovered(true),
+          onMouseLeave: () => setHovered(false),
+          onClick: () => setOpen(current => !current),
+        },
+        h(QuotaIcon),
+        h('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } }, pillText)),
+        dialog,
+      )
+    }
+
+    function registerComposerQuotaPill(ctx, quota, t) {
+      return ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+        name: 'conversation.composer.dock',
+        id: 'antigravity-quota',
+        order: 2,
+        locale: namespace,
+        inject: () => ({ quota, t }),
+      }, ComposerQuotaPill))
+    }
+
     function registerAssistantTurnUsageAction(ctx, t) {
       return ctx.slots.inject('conversation.chat.assistant-actions', () => {
         const chatForm = ctx.configForms?.get?.('chat')
@@ -1474,9 +2155,11 @@ window.__ModuleLoader__.load({
         const form = ctx.configForms.get(configNamespace)
         const t = ctx.locale.bind(namespace)
         const catalog = createSubagentCatalogStore()
+        const quota = createQuotaStore()
         ctx.inject(['uiConversation'], scope => registerFailedReasoning(scope, () => t('failedReasoning')))
         ctx.inject(['remote', 'remote.session'], scope => catalog.attach(scope.remote, scope, ctx.effect.bind(ctx)))
         ctx.effect(() => registerComposerUsagePill(ctx, t), 'antigravity-native: composer usage pill')
+        ctx.effect(() => registerComposerQuotaPill(ctx, quota, t), 'antigravity-native: composer quota pill')
         ctx.effect(() => registerAssistantTurnUsageAction(ctx, t), 'antigravity-native: turn usage action')
         ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
@@ -1487,6 +2170,7 @@ window.__ModuleLoader__.load({
             hooks: { settings: form },
             save: (ops, revision) => form.mutate(ops, revision),
             catalog,
+            quota,
             t,
           }),
         }, SettingsSection)), 'antigravity-native: settings page')

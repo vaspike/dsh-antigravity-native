@@ -112,26 +112,29 @@ test('client registers an independent localized settings section and disposes it
     slots: {
       inject: (_name, register) => register(),
       register: (options, component) => {
-        registrations.set(options.name, { ...options, component })
-        active.set(options.name, true)
-        return () => { active.set(options.name, false) }
+        const slotKey = options.id ? `${options.name}:${options.id}` : options.name
+        registrations.set(slotKey, { ...options, component })
+        active.set(slotKey, true)
+        return () => { active.set(slotKey, false) }
       },
     },
     effect: effect => { effects.push(effect()) },
   }
   plugin.apply(ctx)
-  const registration = registrations.get('settings.section')
+  const registration = registrations.get('settings.section:antigravity-native')
   assert.equal(registration.name, 'settings.section')
   assert.equal(registration.id, 'antigravity-native')
   assert.equal(registration.label(), 'Antigravity')
   assert.equal(registration.inject().hooks.settings, form)
-  assert.equal(active.get('settings.section'), true)
-  assert.equal(active.get('conversation.composer.dock'), true)
-  assert.equal(active.get('conversation.chat.assistant-actions'), true)
+  assert.equal(active.get('settings.section:antigravity-native'), true)
+  assert.equal(active.get('conversation.composer.dock:usage'), true)
+  assert.equal(active.get('conversation.composer.dock:antigravity-quota'), true)
+  assert.equal(active.get('conversation.chat.assistant-actions:antigravity-turn-usage'), true)
   for (const dispose of effects.reverse()) dispose()
-  assert.equal(active.get('settings.section'), false)
-  assert.equal(active.get('conversation.composer.dock'), false)
-  assert.equal(active.get('conversation.chat.assistant-actions'), false)
+  assert.equal(active.get('settings.section:antigravity-native'), false)
+  assert.equal(active.get('conversation.composer.dock:usage'), false)
+  assert.equal(active.get('conversation.composer.dock:antigravity-quota'), false)
+  assert.equal(active.get('conversation.chat.assistant-actions:antigravity-turn-usage'), false)
 })
 
 test('settings editor disables only discovery editing when titles are off', async () => {
@@ -951,4 +954,188 @@ test('assistant turn usage action renders true Antigravity per-turn totals and s
     useProjection,
     useChatSettings: selector => selector({ value: { performanceUsage: 'detailed' } }),
   }), null)
+})
+
+test('composer quota pill and settings quota card share live 5h/7d quota and stay hidden on non-Antigravity sessions', async () => {
+  const source = await readFile(new URL('../src/client/index.js', import.meta.url), 'utf8')
+  const requestedUrls = []
+  let callIndex = 0
+  const quotaPayload = pct5h => ({
+    ok: true,
+    quota: {
+      fetchedAt: Date.now(),
+      groups: [
+        {
+          name: 'Gemini Models',
+          description: 'Models within this group: Gemini 4 Neon',
+          buckets: [
+            { id: 'gemini-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remainingFraction: 0.81, remainingPercent: 81, resetTime: new Date(Date.now() + 6 * 86400_000).toISOString() },
+            { id: 'gemini-5h', name: 'Five Hour Limit Remaining', window: '5h', remainingFraction: pct5h / 100, remainingPercent: pct5h, resetTime: new Date(Date.now() + 4 * 3600_000).toISOString() },
+          ],
+        },
+        {
+          name: 'Claude and GPT models',
+          description: 'Models within this group: Claude Opus 5.5',
+          buckets: [
+            { id: '3p-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remainingFraction: 1, remainingPercent: 100, resetTime: null },
+            { id: '3p-5h', name: 'Five Hour Limit Remaining', window: '5h', remainingFraction: 1, remainingPercent: 100, resetTime: null },
+          ],
+        },
+      ],
+    },
+  })
+
+  let definition
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load: value => { definition = value } } },
+    document: { body: { nodeName: 'BODY' }, baseURI: 'http://127.0.0.1:4321/' },
+    __DSH_TRANSPORT__: {
+      fetch: async url => {
+        requestedUrls.push(String(url))
+        callIndex += 1
+        return {
+          ok: true,
+          status: 200,
+          json: async () => quotaPayload(callIndex === 1 ? 94 : 91),
+        }
+      },
+    },
+    URL,
+    Date,
+  })
+
+  const makeHooks = () => {
+    const state = []
+    const effects = []
+    let index = 0
+    return {
+      React: {
+        createElement: (type, props, ...children) => {
+          const { key: _key, ...rest } = props ?? {}
+          return {
+            type,
+            props: rest,
+            children: children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false),
+          }
+        },
+        useState: initial => {
+          const slot = index++
+          if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial
+          return [state[slot], value => { state[slot] = typeof value === 'function' ? value(state[slot]) : value }]
+        },
+        useRef: initial => {
+          const slot = index++
+          if (!(slot in state)) state[slot] = { current: initial }
+          return state[slot]
+        },
+        useEffect: fn => { effects.push(fn) },
+      },
+      beginRender: () => { index = 0 },
+      flushEffects: () => { while (effects.length) effects.shift()() },
+    }
+  }
+
+  const hooks = makeHooks()
+  const ReactDOM = { createPortal: (node, container) => ({ node, container }) }
+  const entry = definition.factory(name => name === 'react-dom' ? ReactDOM : hooks.React)
+  const registrations = []
+  const dictionary = {
+    quotaTitle: 'Antigravity quota',
+    quotaCardTitle: 'Account quota remaining',
+    quotaCardHint: 'Hint',
+    quotaLoading: 'Loading…',
+    quotaRefreshing: 'Refreshing…',
+    quotaRefresh: 'Refresh',
+    quotaActiveGroup: 'Active',
+    quotaFiveHour: '5-hour remaining',
+    quotaWeekly: '7-day remaining',
+    quotaPillLabel: '5h/7d',
+    quotaPillError: 'Quota !',
+    quotaResetAt: 'Resets in {countdown} ({time})',
+    quotaResetCountdown: 'Resets in {countdown}',
+    quotaRefreshingSoon: 'Refreshing soon',
+    quotaResetDaysHours: '{days}d {hours}h',
+    quotaResetHoursMinutes: '{hours}h {minutes}m',
+    quotaResetMinutes: '{minutes}m',
+    quotaUpdatedAt: 'Updated {time}',
+  }
+  const format = (key, params = {}) => (dictionary[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? ''))
+  entry.apply({
+    locale: { register: () => () => {}, bind: () => format },
+    configForms: { get: () => ({ mutate: async () => true }) },
+    slots: {
+      inject: (_name, register) => register(),
+      register: (options, component) => { registrations.push({ ...options, component }); return () => {} },
+    },
+    effect: effect => effect(),
+    inject: () => {},
+  })
+
+  const pill = registrations.find(item => item.name === 'conversation.composer.dock' && item.id === 'antigravity-quota')
+  const settings = registrations.find(item => item.name === 'settings.section' && item.id === 'antigravity-native')
+  assert(pill && settings)
+  assert.equal(pill.order, 2)
+
+  // Non-Antigravity session renders nothing.
+  hooks.beginRender()
+  assert.equal(pill.component({
+    ...pill.inject(),
+    useProjection: key => key === 'modelSelection' ? { next: { provider: 'deepseek', model: 'deepseek-chat' } } : null,
+  }), null)
+
+  // Antigravity session loads quota via __DSH_TRANSPORT__.fetch and displays Gemini 5h/7d percentages.
+  const geminiProjection = key => key === 'modelSelection'
+    ? { next: { provider: 'antigravity-native', model: 'gemini-4-neon' } }
+    : null
+  hooks.beginRender()
+  pill.component({ ...pill.inject(), useProjection: geminiProjection })
+  hooks.flushEffects()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(requestedUrls[0], 'http://127.0.0.1:4321/api/antigravity-native/quota')
+
+  hooks.beginRender()
+  let tree = pill.component({ ...pill.inject(), useProjection: geminiProjection })
+  const pillBtn = find(tree, node => node.type === 'button')
+  assert.equal(pillBtn.props['aria-label'], 'Antigravity quota: 5h 94% · 7d 81%')
+
+  // Switching to a Claude/GPT Antigravity model shows that group's 5h/7d percentages.
+  hooks.beginRender()
+  tree = pill.component({
+    ...pill.inject(),
+    useProjection: key => key === 'modelSelection'
+      ? { next: { provider: 'antigravity-native', model: 'claude-opus-5-5' } }
+      : null,
+  })
+  assert.equal(find(tree, node => node.type === 'button').props['aria-label'], 'Antigravity quota: 5h 100% · 7d 100%')
+
+  // Opening the dialog and clicking Refresh requests ?refresh=1 and updates the shared store.
+  pillBtn.props.onClick()
+  hooks.beginRender()
+  tree = pill.component({ ...pill.inject(), useProjection: geminiProjection })
+  const portal = tree.children.find(child => child && child.container?.nodeName === 'BODY')
+  assert(portal, 'Expected quota dialog portaled to document.body')
+  const refreshBtn = find(portal.node, node => node.type === 'button' && node.children?.includes('Refresh'))
+  assert(refreshBtn)
+  refreshBtn.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(requestedUrls[1], 'http://127.0.0.1:4321/api/antigravity-native/quota?refresh=1')
+
+  // Settings page QuotaCard shares the refreshed 91% figure immediately.
+  const settingsTree = settings.component({
+    ...settings.inject(),
+    useSettings: selector => selector({ status: 'ready', value: acceptedValue, writable: true, revision: 1 }),
+  })
+  const quotaCardNode = find(settingsTree, node => node.type?.name === 'QuotaCard')
+  assert(quotaCardNode)
+  const cardHooks = makeHooks()
+  const cardEntry = definition.factory(name => name === 'react-dom' ? ReactDOM : cardHooks.React)
+  assert(cardEntry)
+  hooks.beginRender()
+  const renderedCard = quotaCardNode.type(quotaCardNode.props)
+  const flatten = node => typeof node === 'string' ? node : (node.children ?? []).map(flatten).join(' ')
+  const cardText = flatten(renderedCard)
+  assert.match(cardText, /Gemini Models/)
+  assert.match(cardText, /91%/)
+  assert.match(cardText, /81%/)
+  assert.match(cardText, /Claude and GPT models/)
 })
