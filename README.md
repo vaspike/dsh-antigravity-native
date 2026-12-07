@@ -15,6 +15,8 @@ Published as [`dsh-antigravity-native`](https://www.npmjs.com/package/dsh-antigr
 - **Native DSH UX**: Exposes `agy`-advertised models and thinking levels directly in the DSH model picker, bound per Session to its DSH Workspace.
 - **Append-only ACP persistence**: Forwards only new user messages; restarts and idle evictions resume the bound `agy` Session seamlessly via stored bindings.
 - **Rich streaming & preview**: Converts ACP text and thinking into native Chat streams, rewrites `file://` Markdown links/images to DSH preview paths with `#L...` line ranges, supports image attachments (`PNG`, `JPEG`, `WebP`, `GIF`), surfaces compact ACP tool/plan progress (`showToolUpdates`), and retains failed-attempt thinking rows.
+- **True usage, context & `/compact`**: Separates `agy`'s raw billed usage from context pressure so all three DSH readouts stay accurate — per-turn usage on each reply, cumulative session totals with weighted cache hit rate in the composer dock, and real `usage_update.used` context occupancy with auto-detected `usage_update.size` windows — plus Antigravity-scoped `/compact` delegation.
+- **Live 5h & 7d quota**: Shows remaining 5-hour and weekly account quota (`5h XX% · 7d YY%`) for the active model group in the Antigravity composer dock (click to expand all groups and reset timers) and in a live quota card at the top of **Settings → Antigravity**, powered by `agy usage --json` without spending LLM quota.
 - **Native approval & cancellation**: Integrates with DSH's approval service (selecting `reject_once` on denial when offered) and cancels pending ACP prompts cleanly on stop.
 - **Opt-in DSH subagents**: Configure a non-Antigravity DSH `provider/model` via a live grouped dropdown (with manual entry fallback) to let `agy` delegate tasks through the local `dsh_subagents` MCP bridge.
 - **Managed process lifecycle**: Reuses live sessions for model discovery, caches active `agy` processes with idle TTL (15 min) and LRU eviction (up to 6 sessions), and applies selective settings reload without killing unaffected sessions.
@@ -72,7 +74,9 @@ In **Settings → Antigravity → Native DSH subagent model**, select a non-Anti
 
 ## Preferences & live updates
 
-Open **Settings → Antigravity** to edit all plugin settings. Edits are staged locally and saved together via **Save changes** (external updates refresh untouched fields; same-field conflicts preserve your draft with a notice).
+Open **Settings → Antigravity** to check live account quota and edit all plugin settings. Edits are staged locally and saved together via **Save changes** (external updates refresh untouched fields; same-field conflicts preserve your draft with a notice).
+
+- **Account quota card**: Displays all `agy` model groups' 5-hour and 7-day remaining percentages, progress bars, reset countdowns, and a **Refresh** action at the top of the settings page, sharing the same 60-second cached store as the composer dock pill.
 
 - **Selective hot reload**: Saving updates live configuration without restarting the plugin and invalidates only what changed:
   - Display/metadata fields (`showToolUpdates`, `generateTitle`, `contextWindow`, etc.) take effect without killing active `agy` sessions or re-probing models.
