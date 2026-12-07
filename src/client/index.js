@@ -83,6 +83,10 @@ window.__ModuleLoader__.load({
         usageCacheWrite: 'Cache write',
         usageOutput: 'Output',
         usageCount: '{count} tok',
+        turnUsageTitle: 'Turn usage',
+        turnUsageConsumed: 'Usage {total}',
+        turnUsageModel: 'Provider / model',
+        turnUsageReasoning: ' ({tokens} reasoning)',
       },
       zh: {
         nav: 'Antigravity',
@@ -160,6 +164,10 @@ window.__ModuleLoader__.load({
         usageCacheWrite: '缓存写入',
         usageOutput: '输出',
         usageCount: '{count} tok',
+        turnUsageTitle: '本轮用量',
+        turnUsageConsumed: '用量 {total}',
+        turnUsageModel: '提供方 / 模型',
+        turnUsageReasoning: '（其中推理 {tokens}）',
       },
     }
     const numberFields = ['requestTimeoutMs', 'stopGraceMs', 'contextWindow', 'maxPromptBytes']
@@ -905,6 +913,7 @@ window.__ModuleLoader__.load({
     }
 
     const ANTIGRAVITY_USAGE_PROJECTION = 'antigravityNativeUsage'
+    const ANTIGRAVITY_TURN_USAGE_PROJECTION = 'antigravityNativeTurnUsage'
 
     function formatCompactTokens(value) {
       const scaled = candidate => (candidate >= 100
@@ -924,12 +933,14 @@ window.__ModuleLoader__.load({
       return groups.join(',')
     }
 
-    function roundedPercentUnits(cacheReadTokens, denominator) {
-      const doubledScale = 200
+    function roundedPercentUnits(cacheReadTokens, denominator, decimalPlaces = 0) {
+      const unitsPerPercent = decimalPlaces === 0 ? 1 : 10
+      const scale = unitsPerPercent * 100
+      const doubledScale = scale * 2
       const denominatorQuotient = Math.floor(denominator / doubledScale)
       const denominatorRemainder = denominator % doubledScale
       let lower = 0
-      let upper = 100
+      let upper = scale
       while (lower < upper) {
         const candidate = Math.floor((lower + upper + 1) / 2)
         const factor = candidate * 2 - 1
@@ -941,13 +952,21 @@ window.__ModuleLoader__.load({
       return lower
     }
 
-    function formatCacheHitPercent(cacheReadTokens, promptTokens) {
+    function displayPercentUnits(units, decimalPlaces) {
+      if (decimalPlaces === 0) return String(units)
+      const whole = Math.floor(units / 10)
+      const tenths = units % 10
+      return tenths === 0 ? String(whole) : `${whole}.${tenths}`
+    }
+
+    function formatCacheHitPercent(cacheReadTokens, promptTokens, decimalPlaces = 0) {
       if (!(promptTokens > 0)) return null
       const clampedRead = Math.min(promptTokens, Math.max(0, cacheReadTokens))
       const missedInputTokens = promptTokens - clampedRead
       if (missedInputTokens === 0) return '100'
-      const roundedUnits = roundedPercentUnits(clampedRead, promptTokens)
-      if (roundedUnits < 100) return String(roundedUnits)
+      const roundedUnits = roundedPercentUnits(clampedRead, promptTokens, decimalPlaces)
+      const fullHitUnits = decimalPlaces === 0 ? 100 : 1_000
+      if (roundedUnits < fullHitUnits) return displayPercentUnits(roundedUnits, decimalPlaces)
       let distinguishingPlaces = 1
       let scaledDoubleGap = missedInputTokens * 200
       const denominatorTens = Math.floor(promptTokens / 10)
@@ -1213,6 +1232,206 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * Additive `conversation.chat.assistant-actions` entry disclosing true multi-step
+     * Antigravity per-turn billed usage while DSH's built-in TurnUsagePanel stays hidden.
+     */
+    function AssistantTurnUsageAction({ messageId, useProjection, useChatSettings, t }) {
+      const usage = useProjection?.(ANTIGRAVITY_TURN_USAGE_PROJECTION, map => (map && messageId ? map[messageId] : undefined))
+      const mode = useChatSettings?.(snapshot => snapshot?.value?.performanceUsage) ?? 'detailed'
+      const [open, setOpen] = React.useState(false)
+      const [hovered, setHovered] = React.useState(false)
+      const [panelPosition, setPanelPosition] = React.useState(null)
+      const rootRef = React.useRef(null)
+      const panelRef = React.useRef(null)
+
+      const visible = mode === 'detailed' && Boolean(usage)
+
+      React.useEffect(() => {
+        if (!visible && open) setOpen(false)
+      }, [visible, open])
+
+      React.useEffect(() => {
+        if (!open) return undefined
+        const updatePosition = () => {
+          const rect = rootRef.current?.getBoundingClientRect?.()
+          if (!rect || typeof window === 'undefined') return
+          const viewportWidth = window.innerWidth || 0
+          const viewportHeight = window.innerHeight || 0
+          const left = Math.max(12, Math.min(rect.left, Math.max(12, viewportWidth - 312)))
+          const bottom = Math.max(12, viewportHeight - rect.top + 8)
+          setPanelPosition({ left, bottom })
+        }
+        updatePosition()
+        const onKeyDown = event => {
+          if (event?.key === 'Escape') setOpen(false)
+        }
+        const onPointerDown = event => {
+          const target = event?.target
+          if (rootRef.current?.contains?.(target) || panelRef.current?.contains?.(target)) return
+          setOpen(false)
+        }
+        document.addEventListener?.('keydown', onKeyDown)
+        document.addEventListener?.('pointerdown', onPointerDown)
+        window.addEventListener?.('resize', updatePosition)
+        return () => {
+          document.removeEventListener?.('keydown', onKeyDown)
+          document.removeEventListener?.('pointerdown', onPointerDown)
+          window.removeEventListener?.('resize', updatePosition)
+        }
+      }, [open])
+
+      if (!visible) return null
+
+      const exactCount = value => t('usageCount', { count: formatExactTokens(value) })
+      const compactTotal = t('usageCount', { count: formatCompactTokens(usage.totalTokens) })
+      const triggerLabel = t('turnUsageConsumed', { total: compactTotal })
+      const promptTokens = Math.max(0, usage.totalTokens - usage.outputTokens)
+      const cacheHit = usage.cacheReadTokens === undefined
+        ? null
+        : formatCacheHitPercent(usage.cacheReadTokens, promptTokens, 1)
+      const routeText = usage.route ? `${usage.route.provider}/${usage.route.model}` : ''
+
+      const triggerStyle = {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '5px',
+        boxSizing: 'border-box',
+        height: '24px',
+        padding: '0 6px',
+        border: 'none',
+        borderRadius: 'var(--dsw-radius-sm, 6px)',
+        background: open || hovered
+          ? 'var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12))'
+          : 'transparent',
+        color: open || hovered
+          ? 'var(--dsw-alias-label-secondary, #374151)'
+          : 'var(--dsw-alias-label-tertiary, #6b7280)',
+        font: 'inherit',
+        fontSize: 'calc(var(--dsh-content-font-size-secondary, 13px) - 1px)',
+        fontVariantNumeric: 'tabular-nums',
+        lineHeight: 1,
+        whiteSpace: 'nowrap',
+        cursor: 'pointer',
+      }
+      const panelStyle = {
+        position: 'fixed',
+        zIndex: 1100,
+        boxSizing: 'border-box',
+        width: 'max-content',
+        minWidth: 'min(300px, calc(100vw - 24px))',
+        maxWidth: 'min(440px, calc(100vw - 24px))',
+        padding: '16px',
+        border: '1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.2))',
+        borderRadius: 'var(--dsw-radius-lg, 12px)',
+        background: 'var(--dsw-specific-menu, #ffffff)',
+        backdropFilter: 'var(--dsw-menu-backdrop-filter, none)',
+        boxShadow: 'var(--dsw-elevation-prominent, 0 12px 32px rgba(0, 0, 0, 0.16))',
+        fontSize: '12px',
+        lineHeight: '18px',
+        color: 'var(--dsw-alias-label-secondary, #374151)',
+        cursor: 'default',
+        maxHeight: 'calc(100dvh - 24px)',
+        overflowX: 'hidden',
+        overflowY: 'auto',
+        left: `${panelPosition?.left ?? 12}px`,
+        bottom: `${panelPosition?.bottom ?? 56}px`,
+        margin: 0,
+      }
+
+      const outputContent = usage.reasoningTokens !== undefined
+        ? [
+          exactCount(usage.outputTokens),
+          h('span', {
+            key: 'reasoning',
+            style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)', whiteSpace: 'nowrap' },
+          }, t('turnUsageReasoning', { tokens: exactCount(usage.reasoningTokens) })),
+        ]
+        : exactCount(usage.outputTokens)
+
+      const detailsRows = [
+        routeText && [t('turnUsageModel'), routeText, { overflowWrap: 'anywhere' }],
+        cacheHit !== null && [t('usageCacheHit'), `${cacheHit}%`],
+        [t('usageInput'), exactCount(usage.uncachedInputTokens)],
+        usage.cacheReadTokens !== undefined && [t('usageCacheRead'), exactCount(usage.cacheReadTokens)],
+        usage.cacheWriteTokens !== undefined && [t('usageCacheWrite'), exactCount(usage.cacheWriteTokens)],
+        [t('usageOutput'), outputContent],
+      ].filter(Boolean)
+
+      const dialog = open && typeof document !== 'undefined' && document.body
+        ? ReactDOM.createPortal(
+          h('div', {
+            ref: panelRef,
+            role: 'dialog',
+            'aria-label': t('turnUsageTitle'),
+            style: panelStyle,
+          },
+          h('div', {
+            style: {
+              display: 'flex',
+              justifyContent: 'space-between',
+              gap: '16px',
+              marginBottom: '8px',
+              color: 'var(--dsw-alias-label-primary, #111827)',
+              fontWeight: 500,
+            },
+          },
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+            h(DatabaseIcon),
+            t('turnUsageTitle'),
+          ),
+          h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, exactCount(usage.totalTokens))),
+          h('div', {
+            'aria-hidden': true,
+            style: {
+              marginBottom: '10px',
+              borderTop: '0.5px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2))',
+            },
+          }),
+          h('dl', {
+            'data-turn-usage-details': '',
+            style: {
+              display: 'grid',
+              gridTemplateColumns: 'minmax(76px, auto) minmax(0, 1fr)',
+              gap: '6px 16px',
+              margin: 0,
+              color: 'var(--dsw-alias-label-tertiary, #6b7280)',
+            },
+          }, detailsRows.flatMap(([rowLabel, rowValue, extraStyle], index) => [
+            h('dt', { key: `dt-${index}`, style: { minWidth: 0, margin: 0 } }, rowLabel),
+            h('dd', {
+              key: `dd-${index}`,
+              style: {
+                minWidth: 0,
+                margin: 0,
+                color: 'var(--dsw-alias-label-secondary, #374151)',
+                fontVariantNumeric: 'tabular-nums',
+                textAlign: 'right',
+                ...(extraStyle ?? {}),
+              },
+            }, rowValue),
+          ]))),
+          document.body,
+        )
+        : null
+
+      return h('span', { ref: rootRef, style: { display: 'inline-flex', alignItems: 'center' } },
+        h('button', {
+          type: 'button',
+          style: triggerStyle,
+          'aria-haspopup': 'dialog',
+          'aria-expanded': open,
+          'aria-label': triggerLabel,
+          onMouseEnter: () => setHovered(true),
+          onMouseLeave: () => setHovered(false),
+          onClick: () => setOpen(current => !current),
+        },
+        h(DatabaseIcon),
+        h('span', null, triggerLabel)),
+        dialog,
+      )
+    }
+
     function registerComposerUsagePill(ctx, t) {
       return ctx.slots.inject('conversation.composer.dock', () => {
         const chatForm = ctx.configForms?.get?.('chat')
@@ -1231,6 +1450,23 @@ window.__ModuleLoader__.load({
       })
     }
 
+    function registerAssistantTurnUsageAction(ctx, t) {
+      return ctx.slots.inject('conversation.chat.assistant-actions', () => {
+        const chatForm = ctx.configForms?.get?.('chat')
+        const injectFace = () => ({
+          ...(chatForm ? { hooks: { chatSettings: chatForm } } : {}),
+          t,
+        })
+        return ctx.slots.register({
+          name: 'conversation.chat.assistant-actions',
+          id: 'antigravity-turn-usage',
+          order: 20,
+          locale: namespace,
+          inject: injectFace,
+        }, AssistantTurnUsageAction)
+      })
+    }
+
     return {
       inject: ['slots', 'locale', 'configForms'],
       apply(ctx) {
@@ -1241,6 +1477,7 @@ window.__ModuleLoader__.load({
         ctx.inject(['uiConversation'], scope => registerFailedReasoning(scope, () => t('failedReasoning')))
         ctx.inject(['remote', 'remote.session'], scope => catalog.attach(scope.remote, scope, ctx.effect.bind(ctx)))
         ctx.effect(() => registerComposerUsagePill(ctx, t), 'antigravity-native: composer usage pill')
+        ctx.effect(() => registerAssistantTurnUsageAction(ctx, t), 'antigravity-native: turn usage action')
         ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
           id: configNamespace,

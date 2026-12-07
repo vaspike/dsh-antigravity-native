@@ -127,9 +127,11 @@ test('client registers an independent localized settings section and disposes it
   assert.equal(registration.inject().hooks.settings, form)
   assert.equal(active.get('settings.section'), true)
   assert.equal(active.get('conversation.composer.dock'), true)
+  assert.equal(active.get('conversation.chat.assistant-actions'), true)
   for (const dispose of effects.reverse()) dispose()
   assert.equal(active.get('settings.section'), false)
   assert.equal(active.get('conversation.composer.dock'), false)
+  assert.equal(active.get('conversation.chat.assistant-actions'), false)
 })
 
 test('settings editor disables only discovery editing when titles are off', async () => {
@@ -845,4 +847,108 @@ test('composer usage pill uses antigravityNativeUsage for Antigravity sessions a
   const nativeButton = find(tree, node => node.type === 'button')
   assert(nativeButton)
   assert.equal(nativeButton.props['aria-label'], '10.1K tok · Cache hit 99.95%')
+})
+
+test('assistant turn usage action renders true Antigravity per-turn totals and stays silent on non-Antigravity messages', async () => {
+  const { plugin, beginRender } = await loadClient()
+  const registrations = []
+  const chatForm = { getSnapshot: () => ({ value: { performanceUsage: 'detailed' } }) }
+  const settingsForm = { mutate: async () => true }
+  const dictionary = {
+    usageCacheHit: 'Cache hit',
+    usageInput: 'Uncached input',
+    usageCacheRead: 'Cached input',
+    usageCacheWrite: 'Cache write',
+    usageOutput: 'Output',
+    usageCount: '{count} tok',
+    turnUsageTitle: 'Turn usage',
+    turnUsageConsumed: 'Usage {total}',
+    turnUsageModel: 'Provider / model',
+    turnUsageReasoning: ' ({tokens} reasoning)',
+  }
+  const format = (key, params = {}) => (dictionary[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? ''))
+  const slots = {
+    inject: (_name, register) => register(),
+    register: (options, component) => {
+      registrations.push({ ...options, component })
+      return () => {}
+    },
+  }
+  plugin.apply({
+    locale: { register: () => () => {}, bind: () => format },
+    configForms: { get: id => id === 'chat' ? chatForm : settingsForm },
+    slots,
+    effect: effect => effect(),
+  })
+  const action = registrations.find(entry => entry.name === 'conversation.chat.assistant-actions' && entry.id === 'antigravity-turn-usage')
+  assert(action, 'Expected conversation.chat.assistant-actions turn usage registration')
+  assert.equal(action.order, 20)
+  assert.equal(action.inject().hooks.chatSettings, chatForm)
+
+  const turnMap = {
+    'msg-agy-1': {
+      uncachedInputTokens: 8737,
+      outputTokens: 1033,
+      totalTokens: 37394,
+      cacheReadTokens: 27624,
+      cacheWriteTokens: 0,
+      reasoningTokens: 767,
+      route: { provider: 'antigravity-native', model: 'gemini-4-neon' },
+    },
+  }
+  const useProjection = (key, selector) => {
+    const value = key === 'antigravityNativeTurnUsage' ? turnMap : null
+    return typeof selector === 'function' ? selector(value) : value
+  }
+
+  // Antigravity message in detailed mode renders real per-turn usage and opens full dialog.
+  beginRender()
+  let tree = action.component({
+    ...action.inject(),
+    messageId: 'msg-agy-1',
+    useProjection,
+    useChatSettings: selector => selector({ value: { performanceUsage: 'detailed' } }),
+  })
+  const button = find(tree, node => node.type === 'button')
+  assert(button)
+  assert.equal(button.props['aria-label'], 'Usage 37.4K tok')
+
+  button.props.onClick()
+  beginRender()
+  tree = action.component({
+    ...action.inject(),
+    messageId: 'msg-agy-1',
+    useProjection,
+    useChatSettings: selector => selector({ value: { performanceUsage: 'detailed' } }),
+  })
+  const portal = tree.children.find(child => child && child.container?.nodeName === 'BODY')
+  assert(portal, 'Expected turn usage details dialog portaled to document.body')
+  const details = find(portal.node, node => node.type === 'dl')
+  const flattenText = node => typeof node === 'string' ? node : (node.children ?? []).map(flattenText).join('')
+  assert.deepEqual(details.children.map(flattenText), [
+    'Provider / model', 'antigravity-native/gemini-4-neon',
+    'Cache hit', '76%',
+    'Uncached input', '8,737 tok',
+    'Cached input', '27,624 tok',
+    'Cache write', '0 tok',
+    'Output', '1,033 tok (767 tok reasoning)',
+  ])
+
+  // Compact mode hides the per-turn pill.
+  beginRender()
+  assert.equal(action.component({
+    ...action.inject(),
+    messageId: 'msg-agy-1',
+    useProjection,
+    useChatSettings: selector => selector({ value: { performanceUsage: 'compact' } }),
+  }), null)
+
+  // Non-Antigravity message (absent from turnMap) returns null.
+  beginRender()
+  assert.equal(action.component({
+    ...action.inject(),
+    messageId: 'msg-native',
+    useProjection,
+    useChatSettings: selector => selector({ value: { performanceUsage: 'detailed' } }),
+  }), null)
 })

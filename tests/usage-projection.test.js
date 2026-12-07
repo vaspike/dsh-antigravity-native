@@ -2,20 +2,23 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PROVIDER } from '../src/host/adapter.js'
 import {
+  ANTIGRAVITY_TURN_USAGE_PROJECTION_KEY,
   ANTIGRAVITY_USAGE_PROJECTION_KEY,
+  antigravityTurnUsageProjectionDefinition,
   antigravityUsageProjectionDefinition,
 } from '../src/host/usage-projection.js'
 
-function assistantEvent({ turn, step, provider = PROVIDER, usage, stream }) {
+function assistantEvent({ id = 'msg-1', turn, step, provider = PROVIDER, model = 'gemini-4-neon', usage, stream }) {
   return {
     type: 'assistant/message',
     data: {
       turn,
       step,
       message: {
+        id,
         role: 'assistant',
         content: [{ type: 'text', text: 'ok' }],
-        source: { kind: 'model', provider, model: 'gemini-4-neon' },
+        source: { kind: 'model', provider, model },
       },
       ...(usage !== undefined ? { usage } : {}),
       stream,
@@ -127,4 +130,84 @@ test('antigravityUsageProjectionDefinition folds true billed usage from multi-ch
   assert.equal(state.last, null)
   state = def.apply(state, turn2)
   assert.equal(state.totals.uncachedInputTokens, beforeRetry.totals.uncachedInputTokens + 2176)
+})
+
+test('antigravityTurnUsageProjectionDefinition indexes per-message billed usage and ignores non-Antigravity sessions', () => {
+  const def = antigravityTurnUsageProjectionDefinition
+  assert.equal(def.key, ANTIGRAVITY_TURN_USAGE_PROJECTION_KEY)
+  assert.equal(def.wire.summary, false)
+
+  let state = def.init()
+  assert.equal(def.wire.view(state), null)
+  assert.equal(def.wire.viewSchema.parse(def.wire.view(state)), null)
+
+  // Non-Antigravity messages are ignored.
+  const nativeMsg = assistantEvent({
+    id: 'msg-native',
+    turn: 1,
+    step: 1,
+    provider: 'deepseek',
+    usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 },
+    stream: [{ type: 'chunk', time: 1, chunk: { type: 'usage', usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 } } }],
+  })
+  assert.equal(def.apply(state, nativeMsg), state)
+
+  // Antigravity multi-step turn indexes the unmodified first usage chunk by message.id.
+  const agyTurn = assistantEvent({
+    id: 'msg-agy-1',
+    turn: 1,
+    step: 1,
+    model: 'gemini-4-neon',
+    usage: { inputTokens: 13577, outputTokens: 1033 },
+    stream: [
+      {
+        type: 'chunk',
+        time: 10,
+        chunk: {
+          type: 'usage',
+          usage: {
+            inputTokens: 8737,
+            outputTokens: 1033,
+            cacheReadTokens: 27624,
+            cacheWriteTokens: 0,
+            reasoningTokens: 767,
+            totalTokens: 37394,
+          },
+        },
+      },
+      {
+        type: 'chunk',
+        time: 11,
+        chunk: {
+          type: 'usage',
+          usage: { inputTokens: 13577, outputTokens: 1033 },
+        },
+      },
+    ],
+  })
+  state = def.apply(state, agyTurn)
+  const expected = {
+    'msg-agy-1': {
+      uncachedInputTokens: 8737,
+      outputTokens: 1033,
+      totalTokens: 37394,
+      cacheReadTokens: 27624,
+      cacheWriteTokens: 0,
+      reasoningTokens: 767,
+      route: { provider: PROVIDER, model: 'gemini-4-neon' },
+    },
+  }
+  assert.deepEqual(def.wire.view(state), expected)
+  assert.deepEqual(def.stateSchema.parse(state), state)
+  assert.deepEqual(def.wire.viewSchema.parse(def.wire.view(state)), expected)
+
+  // Context-only fallback chunk without billed totals is ignored.
+  const contextOnly = assistantEvent({
+    id: 'msg-agy-2',
+    turn: 2,
+    step: 1,
+    usage: { inputTokens: 15000, outputTokens: 0 },
+    stream: [{ type: 'chunk', time: 20, chunk: { type: 'usage', usage: { inputTokens: 15000, outputTokens: 0 } } }],
+  })
+  assert.equal(def.apply(state, contextOnly), state)
 })

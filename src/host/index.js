@@ -3,7 +3,10 @@ import { BindingStore } from './binding-store.js'
 import { AntigravityNativeAdapter, PROVIDER } from './adapter.js'
 import { AntigravityCompactCommand } from './compact-command.js'
 import { ModelFamilyGuard } from './model-family-guard.js'
-import { antigravityUsageProjectionDefinition } from './usage-projection.js'
+import {
+  antigravityTurnUsageProjectionDefinition,
+  antigravityUsageProjectionDefinition,
+} from './usage-projection.js'
 
 export const name = 'antigravity-native'
 export const inject = [
@@ -41,8 +44,9 @@ export async function apply(ctx, input) {
       ctx.inject(['sessionProjections'], async scope => {
         try {
           await scope.sessionProjections.register(antigravityUsageProjectionDefinition)
+          await scope.sessionProjections.register(antigravityTurnUsageProjectionDefinition)
         } catch (error) {
-          ctx.logger?.warn?.(`antigravity-native: failed to register session usage projection: ${String(error)}`)
+          ctx.logger?.warn?.(`antigravity-native: failed to register session usage projections: ${String(error)}`)
         }
       })
     }
