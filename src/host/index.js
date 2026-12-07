@@ -39,7 +39,7 @@ export async function apply(ctx, input) {
       if (changed) quotaService.invalidate()
       if (replaceModels && active) registration.replace([PROVIDER])
     })
-    const guard = new ModelFamilyGuard(ctx)
+    const guard = new ModelFamilyGuard(ctx, store)
     guard.install()
     const compactCommand = new AntigravityCompactCommand(ctx, adapter, store)
     compactCommand.install()

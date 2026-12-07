@@ -47,8 +47,8 @@ The first prompt creates an `agy` Session in that DSH Session's working director
 ## Model and Session boundaries
 
 - **Live `agy` catalog**: Model and thinking choices come from `agy` `configOptions`; nothing is hardcoded. When a live session is already active, model discovery reuses its metadata instead of spawning an extra probe process.
-- **Same-family switching**: Antigravity Sessions can switch among `agy`-advertised models, but cannot switch to a DSH-native model.
-- **No cross-family adoption**: DSH-native Sessions cannot switch to Antigravity, and existing DSH Sessions with prior messages cannot adopt Antigravity.
+- **Same-family switching**: Before the first message is sent, a new empty Session can switch freely between Antigravity and DSH-native models. Once a Session commits to Antigravity, it can switch among `agy`-advertised models, but cannot switch to a DSH-native model.
+- **No cross-family adoption**: Once a Session has sent a message with a DSH-native model, it cannot switch to Antigravity, and existing DSH Sessions with prior messages cannot adopt Antigravity.
 - **Guard enforcement**: An illegal cross-family selection is restored to the latest valid choice with a native notice, and `agent/pre-step` rejects any remaining cross-family request.
 - **Fixed Workspace**: A bound Session's working directory cannot change; start a new DSH Session for another directory.
 

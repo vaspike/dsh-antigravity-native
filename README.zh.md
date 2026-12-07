@@ -47,8 +47,8 @@ dsh plugin --profile desktop add dsh-antigravity-native
 ## 模型与 Session 边界
 
 - **实时 `agy` 模型目录**：模型与思考等级来自 `agy` 的 `configOptions`，插件不硬编码目录；若已有同配置在线会话，模型发现会直接复用其元数据而不再额外起进程。
-- **同体系模型切换**：Antigravity Session 可在 `agy` 公布的模型间切换，但不能切换为 DSH 原生模型。
-- **禁止跨体系接管**：DSH 原生 Session 不能切入 Antigravity，已有消息的旧 DSH Session 也不能改用 Antigravity。
+- **同体系模型切换**：新建空 Session 在发送首条消息前可在 Antigravity 与 DSH 原生模型之间自由切换；一旦发送消息并归属 Antigravity，后续仍可在 `agy` 公布的模型间切换，但不能再切换为 DSH 原生模型。
+- **禁止跨体系接管**：已使用 DSH 原生模型发起过对话的 Session 不能再切入 Antigravity，已有消息的旧 DSH Session 也不能改用 Antigravity。
 - **守卫拦截**：非法的跨体系切换会自动恢复为最近一次合法选择并给出原生提示，`agent/pre-step` 会拒绝残留的跨体系请求。
 - **工作目录绑定**：已绑定 Session 不能更换目录；如需切换目录，请新建 DSH Session。
 

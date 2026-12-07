@@ -5,36 +5,115 @@ function familyOf(selection) {
   return selection.provider === PROVIDER ? 'antigravity' : 'dsh'
 }
 
-function initialSelection(agent) {
-  const events = agent.session.snapshotEvents()
-  const selection = events.find(event => event.type === 'model/selection')
-  if (selection) return selection.data
-  const header = agent.session.requestHeader()
-  if (header) return header.config
+function selectionFromOptions(options) {
+  if (!options?.provider || !options?.model) return undefined
   return {
-    provider: agent.options.provider,
-    model: agent.options.model,
-    ...(agent.options.reasoningEffort === undefined ? {} : { reasoningEffort: agent.options.reasoningEffort }),
+    provider: options.provider,
+    model: options.model,
+    ...(options.reasoningEffort === undefined ? {} : { reasoningEffort: options.reasoningEffort }),
   }
 }
 
-/** Restores illegal cross-family selections and rejects them before every model step. */
+function selectionFromHeader(header) {
+  const config = header?.config
+  if (!config?.provider || !config?.model) return undefined
+  return {
+    provider: config.provider,
+    model: config.model,
+    ...(header.adapterDefaults?.reasoningEffort === true || config.reasoningEffort === undefined
+      ? {}
+      : { reasoningEffort: config.reasoningEffort }),
+  }
+}
+
+function latestSameFamilySelection(events, family, ignoredEvent) {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event === ignoredEvent || event?.type !== 'model/selection') continue
+    if (event.data?.provider && event.data?.model && familyOf(event.data) === family) {
+      return event.data
+    }
+  }
+  return undefined
+}
+
+function committedFamilyState(agent, store, ignoredEvent) {
+  const events = agent.session.snapshotEvents?.() ?? []
+  const headerSelection = selectionFromHeader(agent.session.requestHeader?.())
+  if (headerSelection) {
+    const family = familyOf(headerSelection)
+    return {
+      family,
+      lastValid: latestSameFamilySelection(events, family, ignoredEvent) ?? headerSelection,
+    }
+  }
+
+  const sessionId = agent.session?.id ?? agent.id
+  if (sessionId && store?.get?.(sessionId)) {
+    const family = 'antigravity'
+    const fallback = latestSameFamilySelection(events, family, ignoredEvent)
+      ?? (agent.options?.provider === PROVIDER ? selectionFromOptions(agent.options) : undefined)
+    if (fallback) return { family, lastValid: fallback }
+  }
+
+  const committedTurnIndex = events.findIndex(event =>
+    event?.type === 'assistant/message' || event?.type === 'assistant/attempt')
+  if (committedTurnIndex >= 0) {
+    let priorSelection
+    for (let index = committedTurnIndex - 1; index >= 0; index -= 1) {
+      const event = events[index]
+      if (event !== ignoredEvent && event?.type === 'model/selection' && event.data?.provider && event.data?.model) {
+        priorSelection = event.data
+        break
+      }
+    }
+    const base = priorSelection ?? selectionFromOptions(agent.options)
+    if (base) {
+      const family = familyOf(base)
+      return {
+        family,
+        lastValid: latestSameFamilySelection(events, family, ignoredEvent) ?? base,
+      }
+    }
+  }
+
+  return undefined
+}
+
+/** Restores illegal cross-family selections and rejects them before every model step once a Session has committed to a model family. */
 export class ModelFamilyGuard {
-  constructor(ctx) {
+  constructor(ctx, store) {
     this.ctx = ctx
+    this.store = store
     this.states = new Map()
   }
 
   install() {
-    this.ctx.on('agent/created', ({ agent }) => {
+    const attach = agent => {
+      if (!agent || this.states.has(agent.id)) return
       const state = { family: undefined, lastValid: undefined }
       this.states.set(agent.id, state)
+      const syncCommitted = ignoredEvent => {
+        if (state.family !== undefined) return true
+        const committed = committedFamilyState(agent, this.store, ignoredEvent)
+        if (!committed) return false
+        state.family = committed.family
+        state.lastValid = committed.lastValid
+        return true
+      }
       const dispose = agent.ctx.effect(() => {
         agent.ctx.on('session/event', (session, event) => {
-          if (session !== agent.session || event.type !== 'model/selection') return
-          const initial = initialSelection(agent)
-          state.family ??= familyOf(initial)
-          state.lastValid ??= initial
+          if (session !== agent.session) return
+          if (event.type === 'request/header') {
+            const selection = selectionFromHeader(event.data?.header ?? agent.session.requestHeader?.())
+            if (selection) {
+              state.family ??= familyOf(selection)
+              if (familyOf(selection) === state.family) state.lastValid = selection
+            }
+            return
+          }
+          if (event.type !== 'model/selection') return
+          if (!syncCommitted(event)) return
           const selected = event.data
           if (familyOf(selected) !== state.family) {
             const restored = state.lastValid
@@ -55,9 +134,7 @@ export class ModelFamilyGuard {
           state.lastValid = selected
         })
         agent.ctx.on('agent/pre-step', ({ modelSelection }, next) => {
-          const initial = initialSelection(agent)
-          state.family ??= familyOf(initial)
-          state.lastValid ??= initial
+          if (!syncCommitted()) return next()
           if (familyOf(modelSelection) !== state.family) {
             const restored = state.lastValid
             agent.model.select(restored)
@@ -76,6 +153,9 @@ export class ModelFamilyGuard {
         })
       })
       this.ctx.effect(() => () => dispose())
-    })
+    }
+
+    for (const agent of this.ctx.agents?.list?.() ?? []) attach(agent)
+    this.ctx.on('agent/created', ({ agent }) => attach(agent))
   }
 }
