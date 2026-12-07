@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { AntigravityNativeAdapter, PROVIDER } from '../src/host/adapter.js'
 import { resolveConfig } from '../src/host/config.js'
+import { normalizeAcpUsage } from '../src/host/model-utils.js'
 import { TestSubprocessRuntime } from './runtime.js'
 
 const fakeServer = fileURLToPath(new URL('./fake-acp-server.js', import.meta.url))
@@ -63,7 +64,7 @@ test('registers native model metadata and streams append-only follow-ups', async
     assert.equal(models.length, 2)
     assert.equal(models[0].reasoning.efforts.length, 3)
     const resolved = await adapter.resolveModel(PROVIDER, 'model-a')
-    assert.equal(resolved.context.contextWindow, 110000)
+    assert.equal(resolved.context.contextWindow, 200000)
     const first = await collect(adapter, options(sessionId, [
       { role: 'user', content: [{ type: 'text', text: 'remember this token' }] },
     ]))
@@ -753,4 +754,131 @@ test('forwards agy autonomy flags and restarts sessions when auto-approval chang
     delete process.env.FAKE_AGY_PROMPT_LOG
     delete process.env.FAKE_AGY_PROMPT_JSON_LOG
   }
+})
+
+test('normalizes ACP usage payloads strictly without fabricating zero optional buckets', () => {
+  assert.deepEqual(normalizeAcpUsage({
+    inputTokens: 2176,
+    outputTokens: 23,
+    cachedReadTokens: 8541,
+    cachedWriteTokens: 0,
+    thoughtTokens: 20,
+    totalTokens: 10740,
+  }), {
+    inputTokens: 2176,
+    outputTokens: 23,
+    cacheReadTokens: 8541,
+    cacheWriteTokens: 0,
+    reasoningTokens: 20,
+    totalTokens: 10740,
+  })
+  assert.deepEqual(normalizeAcpUsage({
+    inputTokens: 400,
+    outputTokens: 100,
+    cachedReadTokens: null,
+    cachedWriteTokens: undefined,
+    thoughtTokens: -5,
+    totalTokens: 1.5,
+  }), {
+    inputTokens: 400,
+    outputTokens: 100,
+  })
+  assert.equal(normalizeAcpUsage(null), undefined)
+  assert.equal(normalizeAcpUsage({ inputTokens: -0, outputTokens: 1 }), undefined)
+  assert.equal(normalizeAcpUsage({ inputTokens: '10', outputTokens: 1 }), undefined)
+})
+
+test('forwards per-turn usage, adopts usage_update.size per model, and omits usage on error finishes', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'dsh-antigravity-native-usage-'))
+  const sessionId = 'usage-session'
+  const deniedSessionId = 'usage-denied-session'
+  const agent = { id: sessionId, session: { id: sessionId } }
+  const deniedAgent = { id: deniedSessionId, session: { id: deniedSessionId } }
+  const runtime = new TestSubprocessRuntime(fakeServer)
+  let modelUpdates = 0
+  const state = {
+    generateTitle: false,
+    showToolUpdates: true,
+    binaryPath: process.execPath,
+    discoveryWorkspace: cwd,
+    sandbox: true,
+    autoApproveTools: false,
+    allowNonLocalhost: false,
+    subagentRoute: undefined,
+    requestTimeoutMs: 30000,
+    stopGraceMs: 1000,
+    contextWindow: 200000,
+    maxPromptBytes: 180000,
+  }
+  const refs = Object.fromEntries(Object.keys(state).map(key => [key, { get: () => state[key] }]))
+  const ctx = {
+    subprocess: runtime,
+    agents: {
+      get: id => id === sessionId ? agent : id === deniedSessionId ? deniedAgent : undefined,
+    },
+    workingDirectory: { get: () => cwd },
+    get: name => name === 'approval' ? { request: async () => 'rejected' } : undefined,
+  }
+  const adapter = new AntigravityNativeAdapter(resolveConfig(refs), ctx, new MemoryStore(), {
+    onModelsUpdated: () => { modelUpdates += 1 },
+  })
+  t.after(async () => {
+    await adapter.dispose()
+    await rm(cwd, { recursive: true, force: true })
+  })
+
+  assert.equal((await adapter.resolveModel(PROVIDER, 'model-a')).context.contextWindow, 200000)
+
+  const fullChunks = await collect(adapter, options(sessionId, [
+    { role: 'user', content: [{ type: 'text', text: 'usage-full turn' }] },
+  ]))
+  assert.deepEqual(fullChunks.at(-2), {
+    type: 'usage',
+    usage: {
+      inputTokens: 2176,
+      outputTokens: 23,
+      cacheReadTokens: 8541,
+      cacheWriteTokens: 0,
+      reasoningTokens: 20,
+      totalTokens: 10740,
+    },
+  })
+  assert.equal(fullChunks.at(-1).type, 'finish')
+  assert.equal(fullChunks.at(-1).reason.kind, 'stop')
+  assert.equal(modelUpdates, 1)
+  assert.equal((await adapter.resolveModel(PROVIDER, 'model-a')).context.contextWindow, 1048576)
+  assert.equal((await adapter.resolveModel(PROVIDER, 'model-b')).context.contextWindow, 200000)
+
+  const nullableChunks = await collect(adapter, options(sessionId, [
+    { role: 'user', content: [{ type: 'text', text: 'usage-full turn' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'usage full response' }] },
+    { role: 'user', content: [{ type: 'text', text: 'usage-nullable turn' }] },
+  ], { model: 'model-b' }))
+  assert.deepEqual(nullableChunks.at(-2), {
+    type: 'usage',
+    usage: { inputTokens: 400, outputTokens: 100 },
+  })
+  assert.equal(modelUpdates, 2)
+  assert.equal((await adapter.resolveModel(PROVIDER, 'model-b')).context.contextWindow, 524288)
+
+  const invalidChunks = await collect(adapter, options(sessionId, [
+    { role: 'user', content: [{ type: 'text', text: 'usage-full turn' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'usage full response' }] },
+    { role: 'user', content: [{ type: 'text', text: 'usage-nullable turn' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'usage nullable response' }] },
+    { role: 'user', content: [{ type: 'text', text: 'usage-invalid turn' }] },
+  ], { model: 'model-b' }))
+  assert.equal(invalidChunks.some(chunk => chunk.type === 'usage'), false)
+  assert.equal(invalidChunks.at(-1).reason.kind, 'stop')
+
+  // An explicit user contextWindow override takes precedence over auto-detected sizes.
+  state.contextWindow = 300000
+  assert.equal((await adapter.resolveModel(PROVIDER, 'model-a')).context.contextWindow, 300000)
+
+  // A permission-denied turn converted into an error finish must not report usage.
+  const deniedChunks = await collect(adapter, options(deniedSessionId, [
+    { role: 'user', content: [{ type: 'text', text: 'permission no reply with usage' }] },
+  ]))
+  assert.equal(deniedChunks.some(chunk => chunk.type === 'usage'), false)
+  assert.equal(deniedChunks.at(-1).reason.failure.code, 'ACP_PERMISSION_DENIED')
 })

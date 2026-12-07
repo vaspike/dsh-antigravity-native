@@ -1,6 +1,6 @@
 import { LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import { RequestError } from '@agentclientprotocol/sdk'
-import { parseSubagentRoute, resolveDiscoveryWorkspace, snapshotConfig } from './config.js'
+import { DEFAULT_CONTEXT_WINDOW, parseSubagentRoute, resolveDiscoveryWorkspace, snapshotConfig } from './config.js'
 import { isLocalDeployment } from './deployment.js'
 import { AntigravityError } from './errors.js'
 import { openSubagentBridge } from './subagent-bridge.js'
@@ -72,6 +72,7 @@ export class AntigravityNativeAdapter extends LlmAdapter {
     this.idleTimers = new Map()
     this.activePrompts = new Map()
     this.retiring = new Set()
+    this.discoveredContextWindows = new Map()
     this.catalog = undefined
     this.discovery = undefined
     this.preferFreshDiscovery = false
@@ -79,6 +80,7 @@ export class AntigravityNativeAdapter extends LlmAdapter {
     this.lastConfig = snapshotConfig(config)
     this.sessionIdleTtlMs = options.sessionIdleTtlMs ?? DEFAULT_SESSION_IDLE_TTL_MS
     this.maxCachedSessions = options.maxCachedSessions ?? DEFAULT_MAX_CACHED_SESSIONS
+    this.onModelsUpdated = options.onModelsUpdated
     this.disposed = false
   }
 
@@ -150,7 +152,26 @@ export class AntigravityNativeAdapter extends LlmAdapter {
     this.catalog = undefined
     this.discovery = undefined
     this.preferFreshDiscovery = false
+    this.discoveredContextWindows.clear()
     this.retireAllSessions()
+  }
+
+  effectiveContextWindow(model, config) {
+    if (config.contextWindow !== DEFAULT_CONTEXT_WINDOW) return config.contextWindow
+    return this.discoveredContextWindows.get(model) ?? config.contextWindow
+  }
+
+  recordContextWindow(model, size) {
+    if (!model || !Number.isSafeInteger(size) || size <= 0) return
+    if (this.discoveredContextWindows.get(model) === size) return
+    this.discoveredContextWindows.set(model, size)
+    if (this.disposed) return
+    try {
+      if (snapshotConfig(this.config).contextWindow !== DEFAULT_CONTEXT_WINDOW) return
+    } catch {
+      return
+    }
+    this.onModelsUpdated?.()
   }
 
   /** Apply only the invalidations required by changed configuration fields. */
@@ -170,6 +191,7 @@ export class AntigravityNativeAdapter extends LlmAdapter {
       this.catalog = undefined
       this.discovery = undefined
       this.preferFreshDiscovery = discoveryChanged && !restartAll
+      if (restartAll) this.discoveredContextWindows.clear()
     }
     if (restartAll || restartBridge) {
       this.retireAllSessions()
@@ -277,7 +299,7 @@ export class AntigravityNativeAdapter extends LlmAdapter {
       id: model,
       name: selected?.name ?? model,
       inputModalities: this.inputModalitiesFor(supportsImage),
-      context: { contextWindow: config.contextWindow },
+      context: { contextWindow: this.effectiveContextWindow(model, config) },
       reasoning,
     }
   }
@@ -304,6 +326,7 @@ export class AntigravityNativeAdapter extends LlmAdapter {
       agent: undefined,
       approval: undefined,
       cwd: resolveDiscoveryWorkspace(config),
+      onContextWindow: (model, size) => this.recordContextWindow(model, size),
     })
     try {
       this.assertGeneration(generation)
@@ -402,6 +425,7 @@ export class AntigravityNativeAdapter extends LlmAdapter {
             cwd,
             sessionId: binding?.agySessionId,
             bridge,
+            onContextWindow: (model, size) => this.recordContextWindow(model, size),
             onDisconnect: exitedSession => {
               if (this.sessions.get(sessionId) === exitedSession) {
                 this.clearIdleTimer(sessionId)

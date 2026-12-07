@@ -48,11 +48,23 @@ test('works through the native LlmRuntime model and stream contracts', async () 
       model: 'model-a',
       reasoningEffort: 'low',
       sessionId,
-      messages: [{ role: 'user', content: [{ type: 'text', text: 'remember this token' }] }],
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'usage-full remember this token' }] }],
     })) chunks.push(chunk)
     assert(chunks.some(chunk => chunk.type === 'block-end' && chunk.block.type === 'text'))
+    assert.deepEqual(chunks.at(-2), {
+      type: 'usage',
+      usage: {
+        inputTokens: 2176,
+        outputTokens: 23,
+        cacheReadTokens: 8541,
+        cacheWriteTokens: 0,
+        reasoningTokens: 20,
+        totalTokens: 10740,
+      },
+    })
     assert.equal(chunks.at(-1).type, 'finish')
     assert.equal(chunks.at(-1).reason.kind, 'stop')
+    assert.equal((await ctx.llm.resolveModelInfo(PROVIDER, 'model-a')).context.contextWindow, 1048576)
   } finally {
     await ctx.fiber.dispose()
     await rm(cwd, { recursive: true, force: true })

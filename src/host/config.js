@@ -1,5 +1,7 @@
 import z from '@deepseek-ai/schemastery'
 
+export const DEFAULT_CONTEXT_WINDOW = 200000
+
 export const Config = z.object({
   generateTitle: z.boolean().default(false).volatile(),
   showToolUpdates: z.boolean().default(true).volatile(),
@@ -11,7 +13,7 @@ export const Config = z.object({
   subagentRoute: z.string().volatile(),
   requestTimeoutMs: z.natural().default(30000).volatile(),
   stopGraceMs: z.natural().default(5000).volatile(),
-  contextWindow: z.natural().default(110000).volatile(),
+  contextWindow: z.natural().default(DEFAULT_CONTEXT_WINDOW).volatile(),
   maxPromptBytes: z.natural().default(180000).volatile(),
 })
 

@@ -18,6 +18,23 @@ export function reasoningMetadata(option) {
   }
 }
 
+function isTokenCount(value) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
+}
+
+export function normalizeAcpUsage(raw) {
+  if (!raw || typeof raw !== 'object') return undefined
+  if (!isTokenCount(raw.inputTokens) || !isTokenCount(raw.outputTokens)) return undefined
+  return {
+    inputTokens: raw.inputTokens,
+    outputTokens: raw.outputTokens,
+    ...(isTokenCount(raw.cachedReadTokens) ? { cacheReadTokens: raw.cachedReadTokens } : {}),
+    ...(isTokenCount(raw.cachedWriteTokens) ? { cacheWriteTokens: raw.cachedWriteTokens } : {}),
+    ...(isTokenCount(raw.thoughtTokens) ? { reasoningTokens: raw.thoughtTokens } : {}),
+    ...(isTokenCount(raw.totalTokens) ? { totalTokens: raw.totalTokens } : {}),
+  }
+}
+
 export function isHumanMessage(message) {
   if (message.role !== 'user') return false
   const kind = message.source?.kind

@@ -18,16 +18,25 @@ export { Config }
 export async function apply(ctx, input) {
   const config = resolveConfig(input)
   const store = await BindingStore.open(ctx)
-  const adapter = new AntigravityNativeAdapter(config, ctx, store)
+  let registration
+  let active = true
+  const adapter = new AntigravityNativeAdapter(config, ctx, store, {
+    onModelsUpdated: () => {
+      if (active) registration?.replace([PROVIDER])
+    },
+  })
   try {
-    const registration = ctx.llm.registerAdapter([PROVIDER], adapter)
+    registration = ctx.llm.registerAdapter([PROVIDER], adapter)
     ctx.on('loader/volatile-update', () => {
       const { replaceModels } = adapter.syncConfig()
-      if (replaceModels) registration.replace([PROVIDER])
+      if (replaceModels && active) registration.replace([PROVIDER])
     })
     const guard = new ModelFamilyGuard(ctx)
     guard.install()
-    ctx.effect(() => () => adapter.dispose(), 'antigravity-native: sessions and binding store')
+    ctx.effect(() => () => {
+      active = false
+      return adapter.dispose()
+    }, 'antigravity-native: sessions and binding store')
   } catch (error) {
     await store.close()
     throw error

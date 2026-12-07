@@ -1,12 +1,12 @@
 import { AcpProcess } from './acp-process.js'
 import { EventMapper, finishReason } from './event-mapper.js'
-import { optionValues } from './model-utils.js'
+import { normalizeAcpUsage, optionValues } from './model-utils.js'
 
 const cancelledPermission = { outcome: { outcome: 'cancelled' } }
 
 /** One persistent agy session bound to a native DSH Session. */
 export class NativeAcpSession {
-  constructor({ runtime, config, agent, approval, session, process, cwd, bridge }) {
+  constructor({ runtime, config, agent, approval, session, process, cwd, bridge, onContextWindow }) {
     this.runtime = runtime
     this.config = config
     this.agent = agent
@@ -17,11 +17,16 @@ export class NativeAcpSession {
     this.promptCapabilities = process.promptCapabilities
     this.process = process
     this.bridge = bridge
+    this.onContextWindow = onContextWindow
     this.disconnected = undefined
     this.activeUpdate = undefined
   }
 
-  static async start({ runtime, config, agent, approval, cwd, sessionId, bridge, onDisconnect }) {
+  get currentModel() {
+    return this.configOptions.find(option => option.id === 'model')?.currentValue
+  }
+
+  static async start({ runtime, config, agent, approval, cwd, sessionId, bridge, onDisconnect, onContextWindow }) {
     let session
     let process
     try {
@@ -43,7 +48,9 @@ export class NativeAcpSession {
       const response = sessionId
         ? await process.resumeSession(sessionId, cwd, mcpServers)
         : await process.newSession(cwd, mcpServers)
-      session = new NativeAcpSession({ runtime, config, agent, approval, session: response, process, cwd, bridge })
+      session = new NativeAcpSession({
+        runtime, config, agent, approval, session: response, process, cwd, bridge, onContextWindow,
+      })
       return session
     } catch (error) {
       await Promise.allSettled([process?.dispose(), bridge?.close()])
@@ -111,17 +118,25 @@ export class NativeAcpSession {
     let wake
     let done = false
     let stop = ''
+    let resultUsage
     let failure
     this.promptSignal = signal
     this.permissionDenied = false
     this.activeUpdate = params => {
       if (params.sessionId !== this.sessionId || done) return
+      if (params.update?.sessionUpdate === 'usage_update') {
+        const size = params.update.size
+        if (typeof size === 'number' && Number.isSafeInteger(size) && size > 0) {
+          this.onContextWindow?.(this.currentModel, size)
+        }
+      }
       queue.push(...mapper.update(params.update))
       wake?.()
     }
     const pending = this.process.prompt(this.sessionId, input, signal).then(
       result => {
         stop = result.stopReason
+        resultUsage = result.usage
         done = true
         wake?.()
       },
@@ -155,6 +170,8 @@ export class NativeAcpSession {
       } else if (!mapper.hasText && stop === 'end_turn') {
         reason = { kind: 'error', failure: { code: 'ACP_EMPTY_RESPONSE', message: 'Antigravity returned an empty response.' } }
       }
+      const usage = reason.kind !== 'error' ? normalizeAcpUsage(resultUsage) : undefined
+      if (usage) yield { type: 'usage', usage }
       yield { type: 'finish', reason }
     } finally {
       this.activeUpdate = undefined

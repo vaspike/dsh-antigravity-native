@@ -7,6 +7,7 @@ test('leaves discoveryWorkspace unset by default and resolves the fallback expli
   assert.equal(config.generateTitle, false)
   assert.equal(config.showToolUpdates, true)
   assert.equal(config.allowNonLocalhost, false)
+  assert.equal(config.contextWindow, 200000)
   assert.equal(config.discoveryWorkspace, undefined)
   assert.equal(resolveDiscoveryWorkspace(config), process.cwd())
 })

@@ -99,7 +99,10 @@ reader.on('line', line => {
         if (!denied || !text.includes('no reply')) {
           update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: denied ? 'skipped denied action' : 'allowed' } })
         }
-        respond({ stopReason: 'end_turn' })
+        respond({
+          stopReason: 'end_turn',
+          ...(text.includes('usage') ? { usage: { inputTokens: 120, outputTokens: 10, totalTokens: 130 } } : {}),
+        })
       }
       write({ jsonrpc: '2.0', id: 'permission-1', method: 'session/request_permission', params: {
         sessionId,
@@ -113,6 +116,42 @@ reader.on('line', line => {
       const responseText = text ? `images:${summary}|${text}` : `images:${summary}`
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: responseText } })
       return respond({ stopReason: 'end_turn' })
+    }
+    if (text.includes('usage-full')) {
+      update({ sessionUpdate: 'usage_update', used: 10740, size: 1048576 })
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'usage full response' } })
+      return respond({
+        stopReason: 'end_turn',
+        usage: {
+          inputTokens: 2176,
+          outputTokens: 23,
+          cachedReadTokens: 8541,
+          cachedWriteTokens: 0,
+          thoughtTokens: 20,
+          totalTokens: 10740,
+        },
+      })
+    }
+    if (text.includes('usage-nullable')) {
+      update({ sessionUpdate: 'usage_update', used: 500, size: 524288 })
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'usage nullable response' } })
+      return respond({
+        stopReason: 'end_turn',
+        usage: {
+          inputTokens: 400,
+          outputTokens: 100,
+          cachedReadTokens: null,
+          cachedWriteTokens: null,
+          thoughtTokens: null,
+        },
+      })
+    }
+    if (text.includes('usage-invalid')) {
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'usage invalid response' } })
+      return respond({
+        stopReason: 'end_turn',
+        usage: { inputTokens: null, outputTokens: -1 },
+      })
     }
     if (text.includes('remember')) remembered.set('token', 'NATIVE_OCEAN_42')
     const responseText = text.includes('what token') ? remembered.get('token') : text.includes('second') ? 'second response' : 'first response'
