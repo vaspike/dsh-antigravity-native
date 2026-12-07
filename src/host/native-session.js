@@ -1,12 +1,17 @@
 import { AcpProcess } from './acp-process.js'
 import { EventMapper, finishReason } from './event-mapper.js'
-import { normalizeAcpUsage, optionValues } from './model-utils.js'
+import {
+  buildContextPressureUsage,
+  estimateAssistantBlocksTokens,
+  normalizeAcpUsage,
+  optionValues,
+} from './model-utils.js'
 
 const cancelledPermission = { outcome: { outcome: 'cancelled' } }
 
 /** One persistent agy session bound to a native DSH Session. */
 export class NativeAcpSession {
-  constructor({ runtime, config, agent, approval, session, process, cwd, bridge, onContextWindow }) {
+  constructor({ runtime, config, agent, approval, session, process, cwd, bridge, onContextWindow, estimateMessage }) {
     this.runtime = runtime
     this.config = config
     this.agent = agent
@@ -18,6 +23,8 @@ export class NativeAcpSession {
     this.process = process
     this.bridge = bridge
     this.onContextWindow = onContextWindow
+    this.estimateMessage = estimateMessage
+    this.inTurn = false
     this.lastUsage = undefined
     this.disconnected = undefined
     this.activeUpdate = undefined
@@ -35,7 +42,7 @@ export class NativeAcpSession {
     const size = typeof update.size === 'number' && Number.isSafeInteger(update.size) && update.size > 0
       ? update.size
       : undefined
-    if (size !== undefined) this.onContextWindow?.(this.currentModel, size)
+    if (size !== undefined) this.onContextWindow?.(this.currentModel, size, this.inTurn ? this.agent : undefined)
     if (used !== undefined || size !== undefined) {
       this.lastUsage = {
         used: used ?? this.lastUsage?.used,
@@ -46,7 +53,7 @@ export class NativeAcpSession {
     return undefined
   }
 
-  static async start({ runtime, config, agent, approval, cwd, sessionId, bridge, onDisconnect, onContextWindow }) {
+  static async start({ runtime, config, agent, approval, cwd, sessionId, bridge, onDisconnect, onContextWindow, estimateMessage }) {
     let session
     let process
     try {
@@ -69,7 +76,7 @@ export class NativeAcpSession {
         ? await process.resumeSession(sessionId, cwd, mcpServers)
         : await process.newSession(cwd, mcpServers)
       session = new NativeAcpSession({
-        runtime, config, agent, approval, session: response, process, cwd, bridge, onContextWindow,
+        runtime, config, agent, approval, session: response, process, cwd, bridge, onContextWindow, estimateMessage,
       })
       return session
     } catch (error) {
@@ -143,6 +150,7 @@ export class NativeAcpSession {
     let failure
     this.promptSignal = signal
     this.permissionDenied = false
+    this.inTurn = true
     this.activeUpdate = params => {
       if (params.sessionId !== this.sessionId || done) return
       const observed = this.#observeUsageUpdate(params.update)
@@ -177,7 +185,11 @@ export class NativeAcpSession {
       }
       if (failure) throw failure
       await pending
-      yield* mapper.end()
+      const finalizedBlocks = []
+      for (const chunk of mapper.end()) {
+        if (chunk.type === 'block-end' && chunk.block) finalizedBlocks.push(chunk.block)
+        yield chunk
+      }
       let reason = finishReason(stop)
       if (!mapper.hasText && this.permissionDenied && (stop === 'end_turn' || stop === 'cancelled')) {
         reason = { kind: 'error', failure: {
@@ -187,11 +199,28 @@ export class NativeAcpSession {
       } else if (!mapper.hasText && stop === 'end_turn') {
         reason = { kind: 'error', failure: { code: 'ACP_EMPTY_RESPONSE', message: 'Antigravity returned an empty response.' } }
       }
-      const contextUsed = turnUsed !== undefined && turnUsed > 0 ? turnUsed : undefined
-      const usage = reason.kind !== 'error' ? normalizeAcpUsage(resultUsage, contextUsed) : undefined
-      if (usage) yield { type: 'usage', usage }
+      if (reason.kind !== 'error') {
+        const billedUsage = normalizeAcpUsage(resultUsage)
+        if (billedUsage) yield { type: 'usage', usage: billedUsage }
+        if (turnUsed !== undefined && turnUsed > 0) {
+          let replyEstimate
+          if (typeof this.estimateMessage === 'function') {
+            try {
+              replyEstimate = this.estimateMessage({ role: 'assistant', content: finalizedBlocks })
+            } catch {
+              replyEstimate = undefined
+            }
+          }
+          if (typeof replyEstimate !== 'number' || !Number.isSafeInteger(replyEstimate) || replyEstimate < 0) {
+            replyEstimate = estimateAssistantBlocksTokens(finalizedBlocks)
+          }
+          const contextUsage = buildContextPressureUsage(turnUsed, replyEstimate, billedUsage?.outputTokens ?? 0)
+          if (contextUsage) yield { type: 'usage', usage: contextUsage }
+        }
+      }
       yield { type: 'finish', reason }
     } finally {
+      this.inTurn = false
       this.activeUpdate = undefined
       this.promptSignal = undefined
       endBridgePrompt?.()
@@ -215,6 +244,7 @@ export class NativeAcpSession {
     let text = ''
     this.promptSignal = signal
     this.permissionDenied = false
+    this.inTurn = true
     this.activeUpdate = params => {
       if (params.sessionId !== this.sessionId || done) return
       const observed = this.#observeUsageUpdate(params.update)
@@ -229,12 +259,11 @@ export class NativeAcpSession {
       done = true
       const used = afterUsed ?? this.lastUsage?.used
       const size = afterSize ?? this.lastUsage?.size
-      const contextUsed = afterUsed !== undefined && afterUsed > 0 ? afterUsed : undefined
       return {
         stopReason: result.stopReason,
         before,
         after: { used, size },
-        usage: normalizeAcpUsage(result.usage, contextUsed),
+        usage: normalizeAcpUsage(result.usage),
         text: text.trim(),
       }
     } finally {

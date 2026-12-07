@@ -52,7 +52,7 @@ dsh plugin --profile desktop add dsh-antigravity-native
 
 ## 历史、工具与审批
 
-- **上下文独立托管**：Antigravity 自行管理上下文、系统提示词、工具调用、Token 统计与 KV Cache。DSH 仅保存用于展示的聊天内容，不会向 `agy` 发送过往 DSH 历史、系统提示词或 DSH 工具声明。每轮 Token 与缓存用量会如实上报给 DSH，并在多步工具调用轮中按 `agy` 最终 `usage_update.used` 对齐上下文水位，使 DSH 的上下文占用显示与 Antigravity 实际窗口保持一致。
+- **上下文独立托管**：Antigravity 自行管理上下文、系统提示词、工具调用、Token 统计与 KV Cache。DSH 仅保存用于展示的聊天内容，不会向 `agy` 发送过往 DSH 历史、系统提示词或 DSH 工具声明。每轮会同时记录两份数据：`agy` 原始未缩放的 `PromptResponse.usage`（由 `antigravityNativeUsage` projection 累计并在底栏用量胶囊展示真实的 Session 总消耗与加权缓存命中率），以及按 `agy` 最终 `usage_update.used` 对齐的上下文水位（并在首轮探测到 `usage_update.size` 时立即更新 `request/context` 窗口上限，使 DSH 左下角上下文环如实反映 Antigravity 实际占用，同时隐藏不准确的单步本轮用量胶囊）。
 - **Antigravity 会话专属 `/compact` 接管**：在 Antigravity 会话中按 Agent 作用域接管 `/compact`，直接触发 `agy` 后端真实的 `/compact` 压缩并回报压缩前后的上下文占用（不改动 DSH 聊天记录与绑定计数）；非 Antigravity 的 DSH 原生会话仍保持 DSH 内置 `/compact` 不变。
 - **流式本地文件预览**：代码块和行内代码之外的 Markdown `file://` 链接、图片、自动链接和引用定义，会在流式输出中改写为带 `#L...` 行号的本地路径，便于 DSH 直接在侧边栏打开预览。
 - **工具与计划进度（`showToolUpdates`）**：ACP 工具通知不会重复执行或转成 DSH 工具卡片；开启 `showToolUpdates`（默认开启）时，精简的工具调用与 Plan 进度摘要会追加到可折叠的思考过程区域中。

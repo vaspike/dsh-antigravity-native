@@ -22,45 +22,73 @@ function isTokenCount(value) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
 }
 
+const ESTIMATE_CHARS_PER_TOKEN = 4
+const ESTIMATE_BLOCK_OVERHEAD = 4
+const ESTIMATE_ROLE_OVERHEAD = 4
+
 /**
- * Normalize an ACP `PromptResponse.usage` payload to DSH's disjoint `TokenUsage` shape.
- *
- * In multi-step tool-calling turns, `agy` reports the sum of all internal LLM calls in
- * `PromptResponse.usage`, while the final `usage_update.used` carries the actual current
- * context window occupancy. When `contextUsed` is supplied and smaller than the summed
- * prompt-side buckets, scale the prompt-side buckets to `contextUsed` while preserving
- * cache ratios so DSH's `ContextMeter` and compaction checks track real context occupancy.
+ * Heuristic assistant-message token price matching `@deepseek-ai/dsh-token-meter/estimate`.
+ * Used as a fallback when `ctx.tokenMeter.estimateMessage` is unavailable so context
+ * pressure can offset the surface delta DSH adds for the committed assistant reply.
  */
-export function normalizeAcpUsage(raw, contextUsed) {
+export function estimateAssistantBlocksTokens(blocks) {
+  if (!Array.isArray(blocks) || blocks.length === 0) return 0
+  let tokens = 0
+  for (const block of blocks) {
+    if (block?.type === 'text' || block?.type === 'reasoning') {
+      tokens += Math.ceil((block.text?.length ?? 0) / ESTIMATE_CHARS_PER_TOKEN) + ESTIMATE_BLOCK_OVERHEAD
+    } else if (block?.type === 'tool-call') {
+      tokens += Math.ceil((block.name?.length ?? 0) / ESTIMATE_CHARS_PER_TOKEN)
+        + Math.ceil((block.arguments?.length ?? 0) / ESTIMATE_CHARS_PER_TOKEN)
+        + ESTIMATE_BLOCK_OVERHEAD
+    } else {
+      tokens += Math.ceil(JSON.stringify(block).length / ESTIMATE_CHARS_PER_TOKEN) + ESTIMATE_BLOCK_OVERHEAD
+    }
+  }
+  return tokens + ESTIMATE_ROLE_OVERHEAD
+}
+
+/**
+ * Normalize an ACP `PromptResponse.usage` payload to DSH's disjoint `TokenUsage` shape
+ * without altering or scaling the provider-reported billed totals.
+ */
+export function normalizeAcpUsage(raw) {
   if (!raw || typeof raw !== 'object') return undefined
   if (!isTokenCount(raw.inputTokens) || !isTokenCount(raw.outputTokens)) return undefined
-  let inputTokens = raw.inputTokens
-  let cacheReadTokens = isTokenCount(raw.cachedReadTokens) ? raw.cachedReadTokens : undefined
-  let cacheWriteTokens = isTokenCount(raw.cachedWriteTokens) ? raw.cachedWriteTokens : undefined
-  const reasoningTokens = isTokenCount(raw.thoughtTokens) ? raw.thoughtTokens : undefined
-  let totalTokens = isTokenCount(raw.totalTokens) ? raw.totalTokens : undefined
-
-  const rawPrompt = inputTokens + (cacheReadTokens ?? 0) + (cacheWriteTokens ?? 0)
-  if (isTokenCount(contextUsed) && rawPrompt > contextUsed) {
-    const targetPrompt = contextUsed
-    if (cacheReadTokens !== undefined) {
-      cacheReadTokens = Math.min(targetPrompt, Math.round(targetPrompt * cacheReadTokens / rawPrompt))
-    }
-    if (cacheWriteTokens !== undefined) {
-      const remaining = targetPrompt - (cacheReadTokens ?? 0)
-      cacheWriteTokens = Math.min(remaining, Math.round(targetPrompt * cacheWriteTokens / rawPrompt))
-    }
-    inputTokens = targetPrompt - (cacheReadTokens ?? 0) - (cacheWriteTokens ?? 0)
-    if (totalTokens !== undefined) totalTokens = targetPrompt + raw.outputTokens
-  }
+  const cacheReadTokens = isTokenCount(raw.cachedReadTokens) ? raw.cachedReadTokens : undefined
+  const cacheWriteTokens = isTokenCount(raw.cachedWriteTokens) ? raw.cachedWriteTokens : undefined
+  const reasoningTokens = isTokenCount(raw.thoughtTokens) && raw.thoughtTokens <= raw.outputTokens
+    ? raw.thoughtTokens
+    : undefined
+  const totalTokens = isTokenCount(raw.totalTokens) ? raw.totalTokens : undefined
 
   return {
-    inputTokens,
+    inputTokens: raw.inputTokens,
     outputTokens: raw.outputTokens,
     ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
     ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
     ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
     ...(totalTokens !== undefined ? { totalTokens } : {}),
+  }
+}
+
+/**
+ * Build the trailing context-pressure `TokenUsage` chunk for `assistant/message`.
+ *
+ * DSH's `contextPressure` projection reads the last usage chunk's prompt-side tokens
+ * and immediately adds the heuristic price of the newly committed assistant reply
+ * (`projectedTokens = pressureTokens + replyEstimate`). Subtracting `replyEstimate`
+ * from `agy`'s `usage_update.used` aligns `ContextMeter` directly to `usage_update.used`.
+ * Omitting `totalTokens` and cache buckets also causes `deriveTurnTokenUsage` to omit
+ * the misleading per-turn pill while keeping `outputTokens` accurate for decode speed.
+ */
+export function buildContextPressureUsage(contextUsed, replyEstimate = 0, outputTokens = 0) {
+  if (!isTokenCount(contextUsed)) return undefined
+  const offset = isTokenCount(replyEstimate) ? replyEstimate : 0
+  const output = isTokenCount(outputTokens) ? outputTokens : 0
+  return {
+    inputTokens: Math.max(0, contextUsed - offset),
+    outputTokens: output,
   }
 }
 

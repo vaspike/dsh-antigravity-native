@@ -51,9 +51,8 @@ test('works through the native LlmRuntime model and stream contracts', async () 
       messages: [{ role: 'user', content: [{ type: 'text', text: 'usage-full remember this token' }] }],
     })) chunks.push(chunk)
     assert(chunks.some(chunk => chunk.type === 'block-end' && chunk.block.type === 'text'))
-    assert.deepEqual(chunks.at(-2), {
-      type: 'usage',
-      usage: {
+    assert.deepEqual(chunks.filter(chunk => chunk.type === 'usage').map(chunk => chunk.usage), [
+      {
         inputTokens: 2176,
         outputTokens: 23,
         cacheReadTokens: 8541,
@@ -61,7 +60,11 @@ test('works through the native LlmRuntime model and stream contracts', async () 
         reasoningTokens: 20,
         totalTokens: 10740,
       },
-    })
+      {
+        inputTokens: 10727,
+        outputTokens: 23,
+      },
+    ])
     assert.equal(chunks.at(-1).type, 'finish')
     assert.equal(chunks.at(-1).reason.kind, 'stop')
     assert.equal((await ctx.llm.resolveModelInfo(PROVIDER, 'model-a')).context.contextWindow, 1048576)

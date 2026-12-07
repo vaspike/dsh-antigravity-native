@@ -192,20 +192,31 @@ export class AntigravityNativeAdapter extends LlmAdapter {
       ?? DEFAULT_CONTEXT_WINDOW
   }
 
-  recordContextWindow(model, size) {
+  recordContextWindow(model, size, agent) {
     if (!model || !Number.isSafeInteger(size) || size <= 0) return
     const current = this.discoveredContextWindows.get(model) ?? this.store?.getContextWindow?.(model)
     this.discoveredContextWindows.set(model, size)
+    let explicitOverride = false
+    try {
+      explicitOverride = snapshotConfig(this.config).contextWindow !== undefined
+    } catch {
+      explicitOverride = true
+    }
+    if (!explicitOverride && agent?.session && typeof agent.session.requestContext === 'function' && typeof agent.session.append === 'function') {
+      try {
+        const previous = agent.session.requestContext()
+        if (previous && previous.provider === PROVIDER && previous.model === model && previous.contextWindow !== size) {
+          agent.session.append('request/context', { ...previous, contextWindow: size })
+        }
+      } catch (error) {
+        this.ctx.logger?.warn?.(`antigravity-native: failed to update session request/context window: ${String(error)}`)
+      }
+    }
     if (current === size) return
     void this.store?.putContextWindow?.(model, size)?.catch?.(error => {
       this.ctx.logger?.warn?.(`antigravity-native: failed to persist model context window: ${String(error)}`)
     })
-    if (this.disposed) return
-    try {
-      if (snapshotConfig(this.config).contextWindow !== undefined) return
-    } catch {
-      return
-    }
+    if (this.disposed || explicitOverride) return
     this.onModelsUpdated?.()
   }
 
@@ -499,7 +510,8 @@ export class AntigravityNativeAdapter extends LlmAdapter {
           cwd,
           sessionId: binding?.agySessionId,
           bridge,
-          onContextWindow: (model, size) => this.recordContextWindow(model, size),
+          onContextWindow: (model, size, activeAgent) => this.recordContextWindow(model, size, activeAgent),
+          estimateMessage: message => this.ctx.get('tokenMeter')?.estimateMessage?.(message),
           onDisconnect: exitedSession => {
             if (this.sessions.get(sessionId) === exitedSession) {
               this.clearIdleTimer(sessionId)

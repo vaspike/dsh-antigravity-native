@@ -75,6 +75,14 @@ window.__ModuleLoader__.load({
         maxPromptBytes: 'Maximum Utility prompt bytes',
         maxPromptBytesHint: 'Largest serialized Utility request accepted by the plugin.',
         invalidNumber: 'Enter a positive integer no greater than 2147483647',
+        usageTitle: 'Token usage',
+        usageCacheHitPill: 'Cache hit {percent}%',
+        usageCacheHit: 'Cache hit',
+        usageInput: 'Uncached input',
+        usageCacheRead: 'Cached input',
+        usageCacheWrite: 'Cache write',
+        usageOutput: 'Output',
+        usageCount: '{count} tok',
       },
       zh: {
         nav: 'Antigravity',
@@ -144,6 +152,14 @@ window.__ModuleLoader__.load({
         maxPromptBytes: 'Utility 提示词字节上限',
         maxPromptBytesHint: '插件接受的序列化 Utility 请求最大字节数。',
         invalidNumber: '请输入不大于 2147483647 的正整数',
+        usageTitle: 'Token 用量',
+        usageCacheHitPill: '缓存命中 {percent}%',
+        usageCacheHit: '缓存命中',
+        usageInput: '未缓存输入',
+        usageCacheRead: '缓存读取',
+        usageCacheWrite: '缓存写入',
+        usageOutput: '输出',
+        usageCount: '{count} tok',
       },
     }
     const numberFields = ['requestTimeoutMs', 'stopGraceMs', 'contextWindow', 'maxPromptBytes']
@@ -888,6 +904,333 @@ window.__ModuleLoader__.load({
       ctx.slots.inject(SLOT, () => ctx.slots.register({ name: SLOT, key: KIND }, FailedReasoning))
     }
 
+    const ANTIGRAVITY_USAGE_PROJECTION = 'antigravityNativeUsage'
+
+    function formatCompactTokens(value) {
+      const scaled = candidate => (candidate >= 100
+        ? String(Math.round(candidate))
+        : String(Math.round(candidate * 10) / 10))
+      if (value < 1_000) return String(value)
+      if (value < 1_000_000) return `${scaled(value / 1_000)}K`
+      return `${scaled(value / 1_000_000)}M`
+    }
+
+    function formatExactTokens(value) {
+      const digits = String(Math.max(0, Math.trunc(value)))
+      const groups = []
+      for (let end = digits.length; end > 0; end -= 3) {
+        groups.unshift(digits.slice(Math.max(0, end - 3), end))
+      }
+      return groups.join(',')
+    }
+
+    function roundedPercentUnits(cacheReadTokens, denominator) {
+      const doubledScale = 200
+      const denominatorQuotient = Math.floor(denominator / doubledScale)
+      const denominatorRemainder = denominator % doubledScale
+      let lower = 0
+      let upper = 100
+      while (lower < upper) {
+        const candidate = Math.floor((lower + upper + 1) / 2)
+        const factor = candidate * 2 - 1
+        const threshold = factor * denominatorQuotient
+          + Math.ceil(factor * denominatorRemainder / doubledScale)
+        if (cacheReadTokens >= threshold) lower = candidate
+        else upper = candidate - 1
+      }
+      return lower
+    }
+
+    function formatCacheHitPercent(cacheReadTokens, promptTokens) {
+      if (!(promptTokens > 0)) return null
+      const clampedRead = Math.min(promptTokens, Math.max(0, cacheReadTokens))
+      const missedInputTokens = promptTokens - clampedRead
+      if (missedInputTokens === 0) return '100'
+      const roundedUnits = roundedPercentUnits(clampedRead, promptTokens)
+      if (roundedUnits < 100) return String(roundedUnits)
+      let distinguishingPlaces = 1
+      let scaledDoubleGap = missedInputTokens * 200
+      const denominatorTens = Math.floor(promptTokens / 10)
+      while (scaledDoubleGap <= denominatorTens) {
+        scaledDoubleGap *= 10
+        distinguishingPlaces += 1
+      }
+      const denominatorOnes = promptTokens % 10
+      let roundedLoss = 5
+      for (let loss = 1; loss < 5; loss += 1) {
+        const factor = loss * 2 + 1
+        const threshold = factor * denominatorTens + Math.floor(factor * denominatorOnes / 10)
+        if (scaledDoubleGap <= threshold) {
+          roundedLoss = loss
+          break
+        }
+      }
+      return `99.${'9'.repeat(distinguishingPlaces - 1)}${10 - roundedLoss}`
+    }
+
+    function DatabaseIcon() {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 14,
+        height: 14,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.35,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        style: { width: '14px', height: '14px', flex: 'none' },
+      },
+      h('ellipse', { cx: 8, cy: 3.75, rx: 4.75, ry: 1.75 }),
+      h('path', { d: 'M3.25 3.75v8.5c0 .97 2.13 1.75 4.75 1.75s4.75-.78 4.75-1.75v-8.5' }),
+      h('path', { d: 'M3.25 8c0 .97 2.13 1.75 4.75 1.75S12.75 8.97 12.75 8' }))
+    }
+
+    /**
+     * Replaces the built-in composer `usage` pill so Antigravity-bound sessions display
+     * durable cumulative billed totals (and honest weighted cache hit rate) from the
+     * `antigravityNativeUsage` projection while non-Antigravity sessions read `tokenUsage`.
+     */
+    function ComposerUsagePill({ useProjection, useChatSettings, t }) {
+      const agyUsage = useProjection?.(ANTIGRAVITY_USAGE_PROJECTION)
+      const coreUsage = useProjection?.('tokenUsage')
+      const mode = useChatSettings?.(snapshot => snapshot?.value?.performanceUsage) ?? 'detailed'
+      const [open, setOpen] = React.useState(false)
+      const [hovered, setHovered] = React.useState(false)
+      const [panelPosition, setPanelPosition] = React.useState(null)
+      const rootRef = React.useRef(null)
+      const panelRef = React.useRef(null)
+
+      const usage = agyUsage ?? coreUsage
+      const uncachedInputTokens = usage?.uncachedInputTokens ?? 0
+      const cacheReadTokens = usage?.cacheReadTokens ?? 0
+      const cacheWriteTokens = usage?.cacheWriteTokens ?? 0
+      const outputTokens = usage?.outputTokens ?? 0
+      const billedInput = uncachedInputTokens + cacheReadTokens + cacheWriteTokens
+      const total = billedInput + outputTokens
+      const visible = Boolean(usage) && (billedInput > 0 || outputTokens > 0)
+
+      React.useEffect(() => {
+        if ((!visible || mode === 'compact') && open) setOpen(false)
+      }, [visible, mode, open])
+
+      React.useEffect(() => {
+        if (!open) return undefined
+        const updatePosition = () => {
+          const rect = rootRef.current?.getBoundingClientRect?.()
+          if (!rect || typeof window === 'undefined') return
+          const viewportWidth = window.innerWidth || 0
+          const viewportHeight = window.innerHeight || 0
+          const left = Math.max(12, Math.min(rect.left, Math.max(12, viewportWidth - 312)))
+          const bottom = Math.max(12, viewportHeight - rect.top + 8)
+          setPanelPosition({ left, bottom })
+        }
+        updatePosition()
+        const onKeyDown = event => {
+          if (event?.key === 'Escape') setOpen(false)
+        }
+        const onPointerDown = event => {
+          const target = event?.target
+          if (rootRef.current?.contains?.(target) || panelRef.current?.contains?.(target)) return
+          setOpen(false)
+        }
+        document.addEventListener?.('keydown', onKeyDown)
+        document.addEventListener?.('pointerdown', onPointerDown)
+        window.addEventListener?.('resize', updatePosition)
+        return () => {
+          document.removeEventListener?.('keydown', onKeyDown)
+          document.removeEventListener?.('pointerdown', onPointerDown)
+          window.removeEventListener?.('resize', updatePosition)
+        }
+      }, [open])
+
+      if (!visible) return null
+
+      const cacheHit = formatCacheHitPercent(cacheReadTokens, billedInput)
+      const cacheHitText = cacheHit !== null ? t('usageCacheHitPill', { percent: cacheHit }) : null
+      const pillAnchorStyle = {
+        display: 'inline-flex',
+        minWidth: 0,
+        fontSize: 'calc(var(--dsh-content-font-size-secondary, 13px) - 1px)',
+        lineHeight: 'calc(20px + var(--dsh-content-font-delta-secondary, 0px))',
+      }
+      const basePillStyle = {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '6px',
+        boxSizing: 'border-box',
+        maxWidth: '100%',
+        padding: '1px 8px',
+        border: 'none',
+        borderRadius: 'var(--dsw-radius-sm, 6px)',
+        background: 'transparent',
+        color: 'var(--dsw-alias-label-tertiary, #6b7280)',
+        font: 'inherit',
+        fontVariantNumeric: 'tabular-nums',
+        lineHeight: 'inherit',
+        whiteSpace: 'nowrap',
+      }
+      const labelStyle = {
+        minWidth: 0,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+      }
+
+      if (mode === 'compact') {
+        if (cacheHitText === null) return null
+        return h('span', { style: pillAnchorStyle, 'data-composer-stat': 'usage' },
+          h('span', { style: basePillStyle, title: cacheHitText },
+            h(DatabaseIcon),
+            h('span', { style: labelStyle }, cacheHitText),
+          ),
+        )
+      }
+
+      const totalText = t('usageCount', { count: formatCompactTokens(total) })
+      const fullText = cacheHitText ? `${totalText} · ${cacheHitText}` : totalText
+      const exactCount = value => t('usageCount', { count: formatExactTokens(value) })
+      const activePillStyle = {
+        ...basePillStyle,
+        cursor: 'pointer',
+        ...(open || hovered
+          ? {
+            background: 'var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12))',
+            color: 'var(--dsw-alias-label-secondary, #374151)',
+          }
+          : {}),
+      }
+      const panelStyle = {
+        position: 'fixed',
+        zIndex: 1100,
+        boxSizing: 'border-box',
+        width: 'max-content',
+        minWidth: 'min(300px, calc(100vw - 24px))',
+        maxWidth: 'min(440px, calc(100vw - 24px))',
+        padding: '16px',
+        border: '1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.2))',
+        borderRadius: 'var(--dsw-radius-lg, 12px)',
+        background: 'var(--dsw-specific-menu, #ffffff)',
+        backdropFilter: 'var(--dsw-menu-backdrop-filter, none)',
+        boxShadow: 'var(--dsw-elevation-prominent, 0 12px 32px rgba(0, 0, 0, 0.16))',
+        fontSize: '12px',
+        lineHeight: '18px',
+        color: 'var(--dsw-alias-label-secondary, #374151)',
+        cursor: 'default',
+        maxHeight: 'calc(100dvh - 24px)',
+        overflowX: 'hidden',
+        overflowY: 'auto',
+        left: `${panelPosition?.left ?? 12}px`,
+        bottom: `${panelPosition?.bottom ?? 56}px`,
+        margin: 0,
+      }
+      const detailsRows = [
+        cacheHit !== null && [t('usageCacheHit'), `${cacheHit}%`],
+        [t('usageInput'), exactCount(uncachedInputTokens)],
+        [t('usageCacheRead'), exactCount(cacheReadTokens)],
+        cacheWriteTokens !== 0 && [t('usageCacheWrite'), exactCount(cacheWriteTokens)],
+        [t('usageOutput'), exactCount(outputTokens)],
+      ].filter(Boolean)
+
+      const dialog = open && typeof document !== 'undefined' && document.body
+        ? ReactDOM.createPortal(
+          h('div', {
+            ref: panelRef,
+            role: 'dialog',
+            'aria-label': t('usageTitle'),
+            style: panelStyle,
+          },
+          h('div', {
+            style: {
+              display: 'flex',
+              justifyContent: 'space-between',
+              gap: '16px',
+              marginBottom: '8px',
+              color: 'var(--dsw-alias-label-primary, #111827)',
+              fontWeight: 500,
+            },
+          },
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 } },
+            h(DatabaseIcon),
+            t('usageTitle'),
+          ),
+          h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, exactCount(total))),
+          h('div', {
+            'aria-hidden': true,
+            style: {
+              marginBottom: '10px',
+              borderTop: '0.5px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2))',
+            },
+          }),
+          h('dl', {
+            'data-session-stats-usage': '',
+            style: {
+              display: 'grid',
+              gridTemplateColumns: 'minmax(76px, auto) minmax(0, 1fr)',
+              gap: '6px 16px',
+              margin: 0,
+              color: 'var(--dsw-alias-label-tertiary, #6b7280)',
+            },
+          }, detailsRows.flatMap(([rowLabel, rowValue], index) => [
+            h('dt', { key: `dt-${index}`, style: { minWidth: 0, margin: 0 } }, rowLabel),
+            h('dd', {
+              key: `dd-${index}`,
+              style: {
+                minWidth: 0,
+                margin: 0,
+                color: 'var(--dsw-alias-label-secondary, #374151)',
+                fontVariantNumeric: 'tabular-nums',
+                textAlign: 'right',
+              },
+            }, rowValue),
+          ]))),
+          document.body,
+        )
+        : null
+
+      return h('span', { ref: rootRef, style: pillAnchorStyle, 'data-composer-stat': 'usage' },
+        h('button', {
+          type: 'button',
+          style: activePillStyle,
+          'aria-haspopup': 'dialog',
+          'aria-expanded': open,
+          'aria-label': fullText,
+          title: open ? undefined : fullText,
+          onMouseEnter: () => setHovered(true),
+          onMouseLeave: () => setHovered(false),
+          onClick: () => setOpen(current => !current),
+        },
+        h(DatabaseIcon),
+        h('span', { style: labelStyle },
+          totalText,
+          cacheHitText
+            ? h('span', {
+              'aria-hidden': true,
+              style: { color: 'var(--dsw-alias-separator-primary, #9ca3af)', margin: '0 6px' },
+            }, '·')
+            : null,
+          cacheHitText)),
+        dialog,
+      )
+    }
+
+    function registerComposerUsagePill(ctx, t) {
+      return ctx.slots.inject('conversation.composer.dock', () => {
+        const chatForm = ctx.configForms?.get?.('chat')
+        const injectFace = () => ({
+          ...(chatForm ? { hooks: { chatSettings: chatForm } } : {}),
+          t,
+        })
+        return ctx.slots.register({
+          name: 'conversation.composer.dock',
+          id: 'usage',
+          order: 1,
+          priority: -1,
+          locale: namespace,
+          inject: injectFace,
+        }, ComposerUsagePill)
+      })
+    }
+
     return {
       inject: ['slots', 'locale', 'configForms'],
       apply(ctx) {
@@ -897,6 +1240,7 @@ window.__ModuleLoader__.load({
         const catalog = createSubagentCatalogStore()
         ctx.inject(['uiConversation'], scope => registerFailedReasoning(scope, () => t('failedReasoning')))
         ctx.inject(['remote', 'remote.session'], scope => catalog.attach(scope.remote, scope, ctx.effect.bind(ctx)))
+        ctx.effect(() => registerComposerUsagePill(ctx, t), 'antigravity-native: composer usage pill')
         ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
           id: configNamespace,

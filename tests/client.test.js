@@ -86,10 +86,11 @@ test('client registers an independent localized settings section and disposes it
   const { definition, plugin } = await loadClient()
   assert.equal(definition.id, 'dsh-antigravity-native')
   assert.deepEqual([...plugin.inject], ['slots', 'locale', 'configForms'])
-  let registration
-  let registered = false
+  const registrations = new Map()
+  const active = new Map()
   let registrationDisposer
   const form = { mutate: async () => true }
+  const chatForm = { getSnapshot: () => ({ value: { performanceUsage: 'detailed' } }) }
   const effects = []
   const ctx = {
     locale: {
@@ -97,7 +98,11 @@ test('client registers an independent localized settings section and disposes it
       bind: () => key => key === 'nav' ? 'Antigravity' : key,
     },
     configForms: {
-      get: id => { assert.equal(id, 'antigravity-native'); return form },
+      get: id => {
+        if (id === 'antigravity-native') return form
+        if (id === 'chat') return chatForm
+        assert.fail(`Unexpected configForms namespace: ${id}`)
+      },
       whileServed: (namespaces, register) => {
         assert.deepEqual([...namespaces], ['antigravity-native'])
         registrationDisposer = register()
@@ -107,21 +112,24 @@ test('client registers an independent localized settings section and disposes it
     slots: {
       inject: (_name, register) => register(),
       register: (options, component) => {
-        registration = { ...options, component }
-        registered = true
-        return () => { registered = false }
+        registrations.set(options.name, { ...options, component })
+        active.set(options.name, true)
+        return () => { active.set(options.name, false) }
       },
     },
     effect: effect => { effects.push(effect()) },
   }
   plugin.apply(ctx)
+  const registration = registrations.get('settings.section')
   assert.equal(registration.name, 'settings.section')
   assert.equal(registration.id, 'antigravity-native')
   assert.equal(registration.label(), 'Antigravity')
   assert.equal(registration.inject().hooks.settings, form)
-  assert.equal(registered, true)
+  assert.equal(active.get('settings.section'), true)
+  assert.equal(active.get('conversation.composer.dock'), true)
   for (const dispose of effects.reverse()) dispose()
-  assert.equal(registered, false)
+  assert.equal(active.get('settings.section'), false)
+  assert.equal(active.get('conversation.composer.dock'), false)
 })
 
 test('settings editor disables only discovery editing when titles are off', async () => {
@@ -734,4 +742,107 @@ test('contextWindow is optional: clearing unsets it for auto-detection and inval
   assert.equal(calls[0].ops.length, 1)
   assert.equal(calls[0].ops[0].op, 'unset')
   assert.deepEqual([...calls[0].ops[0].path], ['contextWindow'])
+})
+
+test('composer usage pill uses antigravityNativeUsage for Antigravity sessions and falls back to tokenUsage otherwise', async () => {
+  const { plugin, beginRender } = await loadClient()
+  const registrations = []
+  const chatForm = { getSnapshot: () => ({ value: { performanceUsage: 'detailed' } }) }
+  const settingsForm = { mutate: async () => true }
+  const dictionary = {
+    usageTitle: 'Token usage',
+    usageCacheHitPill: 'Cache hit {percent}%',
+    usageCacheHit: 'Cache hit',
+    usageInput: 'Uncached input',
+    usageCacheRead: 'Cached input',
+    usageCacheWrite: 'Cache write',
+    usageOutput: 'Output',
+    usageCount: '{count} tok',
+  }
+  const format = (key, params = {}) => (dictionary[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? ''))
+  const slots = {
+    inject: (_name, register) => register(),
+    register: (options, component) => {
+      registrations.push({ ...options, component })
+      return () => {}
+    },
+  }
+  plugin.apply({
+    locale: { register: () => () => {}, bind: () => format },
+    configForms: { get: id => id === 'chat' ? chatForm : settingsForm },
+    slots,
+    effect: effect => effect(),
+  })
+  const pill = registrations.find(entry => entry.name === 'conversation.composer.dock' && entry.id === 'usage')
+  assert(pill, 'Expected conversation.composer.dock usage replacement')
+  assert.equal(pill.order, 1)
+  assert.equal(pill.priority, -1)
+  assert.equal(pill.inject().hooks.chatSettings, chatForm)
+
+  // Antigravity session: prefers antigravityNativeUsage over context-aligned tokenUsage.
+  beginRender()
+  const agyProjection = key => {
+    if (key === 'antigravityNativeUsage') {
+      return { uncachedInputTokens: 8737, outputTokens: 1033, cacheReadTokens: 27624, cacheWriteTokens: 0 }
+    }
+    if (key === 'tokenUsage') {
+      return { uncachedInputTokens: 13577, outputTokens: 1033, cacheReadTokens: 0, cacheWriteTokens: 0 }
+    }
+    return undefined
+  }
+  let tree = pill.component({
+    ...pill.inject(),
+    useProjection: agyProjection,
+    useChatSettings: selector => selector({ value: { performanceUsage: 'detailed' } }),
+  })
+  const button = find(tree, node => node.type === 'button')
+  assert(button)
+  assert.equal(button.props['aria-label'], '37.4K tok · Cache hit 76%')
+
+  // Opening the dialog reveals exact uncached, cached, and output buckets.
+  button.props.onClick()
+  beginRender()
+  tree = pill.component({
+    ...pill.inject(),
+    useProjection: agyProjection,
+    useChatSettings: selector => selector({ value: { performanceUsage: 'detailed' } }),
+  })
+  const portal = tree.children.find(child => child && child.container?.nodeName === 'BODY')
+  assert(portal, 'Expected usage details dialog portaled to document.body')
+  const details = find(portal.node, node => node.type === 'dl')
+  const rowTexts = details.children.map(child => child.children.join(''))
+  assert.deepEqual(rowTexts, [
+    'Cache hit', '76%',
+    'Uncached input', '8,737 tok',
+    'Cached input', '27,624 tok',
+    'Output', '1,033 tok',
+  ])
+
+  // Compact mode renders only cache hit without dialog.
+  beginRender()
+  tree = pill.component({
+    ...pill.inject(),
+    useProjection: agyProjection,
+    useChatSettings: selector => selector({ value: { performanceUsage: 'compact' } }),
+  })
+  assert.equal(find(tree, node => node.type === 'button'), undefined)
+  assert(find(tree, node => node.props?.title === 'Cache hit 76%'))
+
+  // Non-Antigravity session (antigravityNativeUsage === null): falls back to core tokenUsage.
+  beginRender()
+  const nativeProjection = key => {
+    if (key === 'antigravityNativeUsage') return null
+    if (key === 'tokenUsage') {
+      return { uncachedInputTokens: 5, outputTokens: 100, cacheReadTokens: 9995, cacheWriteTokens: 0 }
+    }
+    return undefined
+  }
+  tree = pill.component({
+    ...pill.inject(),
+    useProjection: nativeProjection,
+    useChatSettings: selector => selector({ value: { performanceUsage: 'detailed' } }),
+  })
+  const nativeButton = find(tree, node => node.type === 'button')
+  assert(nativeButton)
+  assert.equal(nativeButton.props['aria-label'], '10.1K tok · Cache hit 99.95%')
 })

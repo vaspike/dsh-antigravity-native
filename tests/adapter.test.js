@@ -7,7 +7,11 @@ import test from 'node:test'
 import { AntigravityNativeAdapter, PROVIDER } from '../src/host/adapter.js'
 import { BindingStore } from '../src/host/binding-store.js'
 import { resolveConfig } from '../src/host/config.js'
-import { normalizeAcpUsage } from '../src/host/model-utils.js'
+import {
+  buildContextPressureUsage,
+  estimateAssistantBlocksTokens,
+  normalizeAcpUsage,
+} from '../src/host/model-utils.js'
 import { TestSubprocessRuntime } from './runtime.js'
 
 const fakeServer = fileURLToPath(new URL('./fake-acp-server.js', import.meta.url))
@@ -763,7 +767,7 @@ test('forwards agy autonomy flags and restarts sessions when auto-approval chang
   }
 })
 
-test('normalizes ACP usage payloads strictly without fabricating zero optional buckets', () => {
+test('normalizes ACP billed usage verbatim and builds context-pressure chunks separately', () => {
   assert.deepEqual(normalizeAcpUsage({
     inputTokens: 2176,
     outputTokens: 23,
@@ -790,52 +794,66 @@ test('normalizes ACP usage payloads strictly without fabricating zero optional b
     inputTokens: 400,
     outputTokens: 100,
   })
-  assert.equal(normalizeAcpUsage(null), undefined)
-  assert.equal(normalizeAcpUsage({ inputTokens: -0, outputTokens: 1 }), undefined)
-  assert.equal(normalizeAcpUsage({ inputTokens: '10', outputTokens: 1 }), undefined)
-
-  // Single-step turns keep raw usage verbatim when prompt tokens fit inside usage_update.used.
   assert.deepEqual(normalizeAcpUsage({
-    inputTokens: 10594,
-    outputTokens: 25,
-    cachedReadTokens: 0,
-    cachedWriteTokens: 0,
-    thoughtTokens: 23,
-    totalTokens: 10619,
-  }, 10619), {
-    inputTokens: 10594,
-    outputTokens: 25,
-    cacheReadTokens: 0,
-    cacheWriteTokens: 0,
-    reasoningTokens: 23,
-    totalTokens: 10619,
-  })
-
-  // Multi-step tool turns scale prompt-side buckets down to usage_update.used while preserving cache ratio.
-  const aligned = normalizeAcpUsage({
     inputTokens: 8737,
     outputTokens: 1033,
     cachedReadTokens: 27624,
     cachedWriteTokens: 0,
     thoughtTokens: 767,
     totalTokens: 37394,
-  }, 13591)
-  assert.deepEqual(aligned, {
-    inputTokens: 3266,
+  }), {
+    inputTokens: 8737,
     outputTokens: 1033,
-    cacheReadTokens: 10325,
+    cacheReadTokens: 27624,
     cacheWriteTokens: 0,
     reasoningTokens: 767,
-    totalTokens: 14624,
+    totalTokens: 37394,
   })
-  assert.equal(aligned.inputTokens + aligned.cacheReadTokens + aligned.cacheWriteTokens, 13591)
+  // thoughtTokens larger than outputTokens is dropped rather than poisoning validation.
+  assert.deepEqual(normalizeAcpUsage({
+    inputTokens: 10,
+    outputTokens: 5,
+    thoughtTokens: 9,
+  }), {
+    inputTokens: 10,
+    outputTokens: 5,
+  })
+  assert.equal(normalizeAcpUsage(null), undefined)
+  assert.equal(normalizeAcpUsage({ inputTokens: -0, outputTokens: 1 }), undefined)
+  assert.equal(normalizeAcpUsage({ inputTokens: '10', outputTokens: 1 }), undefined)
+
+  const replyTokens = estimateAssistantBlocksTokens([{ type: 'text', text: 'usage multistep response' }])
+  assert.equal(replyTokens, 14)
+  assert.deepEqual(buildContextPressureUsage(13591, replyTokens, 1033), {
+    inputTokens: 13577,
+    outputTokens: 1033,
+  })
+  assert.deepEqual(buildContextPressureUsage(10, 50, 3), {
+    inputTokens: 0,
+    outputTokens: 3,
+  })
+  assert.equal(buildContextPressureUsage(undefined, 10, 5), undefined)
 })
 
-test('forwards per-turn usage, adopts usage_update.size per model, and omits usage on error finishes', async t => {
+test('forwards billed and context-pressure usage chunks, updates turn-1 request/context window, and omits usage on error finishes', async t => {
   const cwd = await mkdtemp(join(tmpdir(), 'dsh-antigravity-native-usage-'))
   const sessionId = 'usage-session'
   const deniedSessionId = 'usage-denied-session'
-  const agent = { id: sessionId, session: { id: sessionId } }
+  const appendedContexts = []
+  let currentRequestContext = { provider: PROVIDER, model: 'model-a', contextWindow: 200000 }
+  const agent = {
+    id: sessionId,
+    session: {
+      id: sessionId,
+      requestContext: () => currentRequestContext,
+      append: (type, data) => {
+        if (type === 'request/context') {
+          currentRequestContext = data
+          appendedContexts.push(data)
+        }
+      },
+    },
+  }
   const deniedAgent = { id: deniedSessionId, session: { id: deniedSessionId } }
   const runtime = new TestSubprocessRuntime(fakeServer)
   let modelUpdates = 0
@@ -878,9 +896,9 @@ test('forwards per-turn usage, adopts usage_update.size per model, and omits usa
   const fullChunks = await collect(adapter, options(sessionId, [
     { role: 'user', content: [{ type: 'text', text: 'usage-full turn' }] },
   ]))
-  assert.deepEqual(fullChunks.at(-2), {
-    type: 'usage',
-    usage: {
+  const fullUsages = fullChunks.filter(chunk => chunk.type === 'usage').map(chunk => chunk.usage)
+  assert.deepEqual(fullUsages, [
+    {
       inputTokens: 2176,
       outputTokens: 23,
       cacheReadTokens: 8541,
@@ -888,26 +906,33 @@ test('forwards per-turn usage, adopts usage_update.size per model, and omits usa
       reasoningTokens: 20,
       totalTokens: 10740,
     },
-  })
+    {
+      inputTokens: 10727,
+      outputTokens: 23,
+    },
+  ])
   assert.equal(fullChunks.at(-1).type, 'finish')
   assert.equal(fullChunks.at(-1).reason.kind, 'stop')
   assert.equal(modelUpdates, 1)
+  assert.deepEqual(appendedContexts, [{ provider: PROVIDER, model: 'model-a', contextWindow: 1048576 }])
   assert.equal(store.getContextWindow('model-a'), 1048576)
   assert.equal((await adapter.resolveModel(PROVIDER, 'model-a')).context.contextWindow, 1048576)
   assert.equal((await adapter.resolveModel(PROVIDER, 'model-b')).context.contextWindow, 200000)
   // A fresh adapter reading the same persisted store restores the model window immediately.
   assert.equal((await restartedAdapter.resolveModel(PROVIDER, 'model-a')).context.contextWindow, 1048576)
 
+  currentRequestContext = { provider: PROVIDER, model: 'model-b', contextWindow: 200000 }
   const nullableChunks = await collect(adapter, options(sessionId, [
     { role: 'user', content: [{ type: 'text', text: 'usage-full turn' }] },
     { role: 'assistant', content: [{ type: 'text', text: 'usage full response' }] },
     { role: 'user', content: [{ type: 'text', text: 'usage-nullable turn' }] },
   ], { model: 'model-b' }))
-  assert.deepEqual(nullableChunks.at(-2), {
-    type: 'usage',
-    usage: { inputTokens: 400, outputTokens: 100 },
-  })
+  assert.deepEqual(nullableChunks.filter(chunk => chunk.type === 'usage').map(chunk => chunk.usage), [
+    { inputTokens: 400, outputTokens: 100 },
+    { inputTokens: 486, outputTokens: 100 },
+  ])
   assert.equal(modelUpdates, 2)
+  assert.equal(currentRequestContext.contextWindow, 524288)
   assert.equal((await adapter.resolveModel(PROVIDER, 'model-b')).context.contextWindow, 524288)
 
   const invalidChunks = await collect(adapter, options(sessionId, [
@@ -1025,21 +1050,24 @@ test('aligns multi-step tool usage to usage_update.used and runs manual /compact
     text: 'Usage: /compact (no arguments)',
   })
 
-  // Turn 1: multi-step tool turn aligns DSH usage prompt buckets to final usage_update.used (13591).
+  // Turn 1: multi-step tool turn emits exact billed totals first and exact context-pressure sample second.
   const first = await collect(adapter, options(sessionId, [
     { role: 'user', content: [{ type: 'text', text: 'usage-multistep work' }] },
   ]))
-  assert.deepEqual(first.at(-2), {
-    type: 'usage',
-    usage: {
-      inputTokens: 3266,
+  assert.deepEqual(first.filter(chunk => chunk.type === 'usage').map(chunk => chunk.usage), [
+    {
+      inputTokens: 8737,
       outputTokens: 1033,
-      cacheReadTokens: 10325,
+      cacheReadTokens: 27624,
       cacheWriteTokens: 0,
       reasoningTokens: 767,
-      totalTokens: 14624,
+      totalTokens: 37394,
     },
-  })
+    {
+      inputTokens: 13577,
+      outputTokens: 1033,
+    },
+  ])
 
   // Busy agent is rejected cleanly.
   busy = true
