@@ -23,7 +23,7 @@ Published as [`dsh-antigravity-native`](https://www.npmjs.com/package/dsh-antigr
 
 ## Install from npm
 
-Requires DSH `>=0.3.0-rc.1` (0.3.x), Node.js `>=22.19`, and an installed, already authenticated Antigravity CLI (`agy`).
+Requires DSH `>=0.3.0-rc.1` (0.3.x and 0.4.x; tested against `0.3.0-rc.5` and `0.4.0-alpha.1`; `0.4.0` stable is covered by the compatibility manifest ranges but was not yet published for runtime testing), Node.js `>=22.19`, and an installed, already authenticated Antigravity CLI (`agy`).
 
 ```sh
 # DSH Web
